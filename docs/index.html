@@ -2117,7 +2117,14 @@ window.supabaseClient = window.supabase.createClient(SUPABASE_URL, SUPABASE_KEY)
         </div>
       </div>
       <div class="panel">
-        <div class="panel-head"><h3>Riwayat Pengeluaran</h3></div>
+        <div class="panel-head">
+          <h3>Riwayat Pengeluaran</h3>
+          <div class="panel-head-actions">
+            <button class="btn btn-ghost btn-sm" id="btnDownloadExpenseTemplate"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3v12m0 0 4-4m-4 4-4-4"/><path d="M4 17v3a1 1 0 0 0 1 1h14a1 1 0 0 0 1-1v-3"/></svg>Template Excel</button>
+            <button class="btn btn-ghost btn-sm" id="btnImportExpenses"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 21V9m0 0 4 4m-4-4-4 4"/><path d="M4 4h16"/></svg>Import Excel</button>
+            <input type="file" id="importExpensesFile" accept=".xlsx,.xls,.csv" style="display:none;">
+          </div>
+        </div>
         <div id="expenseLogGrid"></div>
       </div>
     </div>
@@ -7277,6 +7284,129 @@ const IDEA_BANK = {"Lifestyle": ["What's In My Bag", "What's On My Desk", "Desk 
   }
 
 
+  /* ---------- IMPORT / TEMPLATE EXCEL PENGELUARAN ---------- */
+  function downloadExpenseTemplate() {
+    if (!ensureXLSX()) return;
+    const today = S.todayStr();
+    const ws = XLSX.utils.aoa_to_sheet([
+      ['Tanggal', 'Kategori', 'Jumlah', 'Keterangan'],
+      [today, 'Modal Awal', 500000, 'Modal awal buka usaha'],
+      [today, 'Bahan Baku', 150000, 'Beli resin & bunga kering'],
+      [today, 'Packaging', 35000, 'Plastik OPP & kardus'],
+    ]);
+    ws['!cols'] = [{ wch: 14 }, { wch: 16 }, { wch: 14 }, { wch: 36 }];
+
+    const petunjuk = XLSX.utils.aoa_to_sheet([
+      ['Petunjuk Pengisian Template Import Pengeluaran Charmory'],
+      [''],
+      ['Kolom', 'Wajib?', 'Keterangan'],
+      ['Tanggal', 'Wajib', 'Format YYYY-MM-DD (mis. 2026-07-01) atau DD/MM/YYYY. Sel tanggal bawaan Excel juga bisa dibaca.'],
+      ['Kategori', 'Opsional', 'Pilihan: ' + S.EXPENSE_CATEGORIES.join(', ') + '. Kalau kosong atau tidak dikenali, otomatis jadi "Lainnya".'],
+      ['Jumlah', 'Wajib', 'Nominal pengeluaran, angka saja (boleh pakai "Rp" atau titik pemisah ribuan). Harus lebih dari 0.'],
+      ['Keterangan', 'Opsional', 'Catatan bebas.'],
+      [''],
+      ['Catatan', '', 'Baris yang sama persis (Tanggal + Kategori + Jumlah + Keterangan) dengan data yang sudah tercatat akan dilewati, jadi aman kalau file yang sama tidak sengaja diimport dua kali.'],
+    ]);
+    petunjuk['!cols'] = [{ wch: 14 }, { wch: 12 }, { wch: 95 }];
+
+    const wb = XLSX.utils.book_new();
+    XLSX.utils.book_append_sheet(wb, ws, 'Pengeluaran');
+    XLSX.utils.book_append_sheet(wb, petunjuk, 'Petunjuk');
+    XLSX.writeFile(wb, 'Template_Pengeluaran_Charmory.xlsx');
+    C.showToast('Template pengeluaran berhasil diunduh.', 'success');
+  }
+
+  function expPickCol(row, candidates) {
+    const key = Object.keys(row).find((k) => candidates.includes(String(k).trim().toLowerCase()));
+    return key === undefined ? undefined : row[key];
+  }
+
+  // "1.500.000" / "Rp 1,500,000" / 1500000 -> angka
+  function parseExpenseAmount(raw) {
+    if (typeof raw === 'number') return raw;
+    let s = String(raw === undefined || raw === null ? '' : raw).replace(/rp/gi, '').replace(/\s/g, '');
+    if (/^\d{1,3}(\.\d{3})+(,\d+)?$/.test(s)) s = s.replace(/\./g, '').replace(',', '.');
+    else if (/^\d{1,3}(,\d{3})+(\.\d+)?$/.test(s)) s = s.replace(/,/g, '');
+    return numOrZero(s);
+  }
+
+  function handleExpenseImportFile(file) {
+    if (!ensureXLSX()) return;
+    const reader = new FileReader();
+    reader.onload = (e) => {
+      try {
+        const wb = XLSX.read(new Uint8Array(e.target.result), { type: 'array' });
+        const rows = XLSX.utils.sheet_to_json(wb.Sheets[wb.SheetNames[0]], { defval: '' });
+        if (!rows.length) { C.showToast('File kosong atau formatnya nggak terbaca.', 'danger'); return; }
+
+        const catMap = new Map(S.EXPENSE_CATEGORIES.map((c) => [c.toLowerCase(), c]));
+        const keyOf = (d, c, a, n) => `${d}|${c}|${a}|${n.toLowerCase()}`;
+
+        // hitung data yang sudah ada (multiset) supaya import ulang file yang sama nggak bikin dobel,
+        // tapi dua baris identik yang memang sah di dalam satu file tetap masuk dua-duanya
+        const existingCount = new Map();
+        S.state.expenses.forEach((x) => {
+          const k = keyOf(x.date, x.category, x.amount, x.note || '');
+          existingCount.set(k, (existingCount.get(k) || 0) + 1);
+        });
+
+        const toAdd = [];
+        let skippedDup = 0, skippedInvalid = 0;
+        const unknownCats = new Set();
+
+        rows.forEach((row) => {
+          const rawDate = expPickCol(row, ['tanggal', 'date']);
+          const amount = parseExpenseAmount(expPickCol(row, ['jumlah', 'nominal', 'amount']));
+          const rawCat = String(expPickCol(row, ['kategori', 'category']) || '').trim();
+          const note = String(expPickCol(row, ['keterangan', 'catatan', 'note']) || '').trim();
+
+          const isEmptyRow = (rawDate === '' || rawDate === undefined) && !amount && !rawCat && !note;
+          if (isEmptyRow) return;
+          if (rawDate === '' || rawDate === undefined || amount <= 0) { skippedInvalid++; return; }
+
+          const date = normalizeImportDate(rawDate);
+          let category = catMap.get(rawCat.toLowerCase());
+          if (!category) {
+            if (rawCat) unknownCats.add(rawCat);
+            category = 'Lainnya';
+          }
+
+          const k = keyOf(date, category, amount, note);
+          if ((existingCount.get(k) || 0) > 0) {
+            existingCount.set(k, existingCount.get(k) - 1);
+            skippedDup++;
+            return;
+          }
+          toAdd.push({ date, category, amount, note });
+        });
+
+        if (!toAdd.length) {
+          C.showToast(`Nggak ada pengeluaran baru buat diimpor (${skippedDup} duplikat, ${skippedInvalid} baris tidak valid).`, 'danger');
+          return;
+        }
+
+        const total = toAdd.reduce((sum, x) => sum + x.amount, 0);
+        let msg = `Import pengeluaran:\n• ${toAdd.length} pengeluaran baru\n• Total ${rp(total)}`;
+        if (skippedDup) msg += `\n• ${skippedDup} baris dilewati (sudah pernah tercatat)`;
+        if (skippedInvalid) msg += `\n• ${skippedInvalid} baris dilewati (tanggal kosong / jumlah 0)`;
+        if (unknownCats.size) msg += `\n\n⚠️ Kategori tidak dikenali, dimasukkan ke "Lainnya": ${[...unknownCats].join(', ')}`;
+        msg += '\n\nLanjut import?';
+        if (!window.confirm(msg)) return;
+
+        toAdd.forEach((x) => S.state.expenses.push(Object.assign({ id: S.uid('EXP') }, x)));
+        S.persist();
+        renderSalesPage();
+        window.__dashboardModule && window.__dashboardModule.renderHome();
+        C.showToast(`Import selesai: ${toAdd.length} pengeluaran berhasil dicatat.`, 'success');
+      } catch (err) {
+        console.error(err);
+        C.showToast('Gagal membaca file. Pastikan formatnya .xlsx, .xls, atau .csv sesuai template.', 'danger');
+      }
+    };
+    reader.readAsArrayBuffer(file);
+  }
+
+
   /* ---------- TAB: PENGELUARAN ---------- */
   function renderPengeluaran() {
     const el = document.getElementById('expenseLogGrid');
@@ -7701,6 +7831,13 @@ const IDEA_BANK = {"Lifestyle": ["What's In My Bag", "What's On My Desk", "Desk 
     document.getElementById('btnOpenTxnModal').addEventListener('click', openTxnModal);
     document.getElementById('closeTxnModal').addEventListener('click', closeTxnModal);
     document.getElementById('btnCancelTxnModal').addEventListener('click', closeTxnModal);
+    document.getElementById('btnDownloadExpenseTemplate').addEventListener('click', downloadExpenseTemplate);
+    document.getElementById('btnImportExpenses').addEventListener('click', () => document.getElementById('importExpensesFile').click());
+    document.getElementById('importExpensesFile').addEventListener('change', (e) => {
+      const file = e.target.files && e.target.files[0];
+      if (file) handleExpenseImportFile(file);
+      e.target.value = '';
+    });
     document.getElementById('btnSaveTxnModal').addEventListener('click', saveTransaction);
     document.getElementById('txnModalOverlay').addEventListener('click', (e) => { if (e.target.id === 'txnModalOverlay') closeTxnModal(); });
     document.getElementById('btnAddTxnRow').addEventListener('click', () => {
