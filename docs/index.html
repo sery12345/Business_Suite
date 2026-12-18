@@ -1771,6 +1771,7 @@ window.supabaseClient = window.supabase.createClient(SUPABASE_URL, SUPABASE_KEY)
           <select id="mat-unit">
             <option value="pcs">pcs</option><option value="gram">gram</option><option value="kg">kg</option>
             <option value="ml">ml</option><option value="liter">liter</option><option value="meter">meter</option>
+            <option value="cm">cm</option>
             <option value="lembar">lembar</option><option value="pack">pack</option><option value="set">set</option>
           </select>
         </div>
@@ -2406,7 +2407,7 @@ const IDEA_BANK = {"Lifestyle": ["What's In My Bag", "What's On My Desk", "Desk 
     'Modal Awal', 'Bahan Baku', 'Pajak', 'Operasional', 'Packaging', 'Ongkir', 'Marketing', 'Lainnya',
   ];
 
-  const UNITS = ['pcs', 'gram', 'kg', 'ml', 'liter', 'meter', 'lembar', 'pack', 'set'];
+  const UNITS = ['pcs', 'gram', 'kg', 'ml', 'liter', 'meter', 'cm','lembar', 'pack', 'set'];
   const PAYMENT_STATUSES = ['Sudah Dibeli', 'Belum Dibeli'];
   const STOCK_CHANNELS = [
     { key: 'stockTiktok', label: 'TikTok', short: 'TT', bg: '#E9E6E3', fg: '#2B2320' },
