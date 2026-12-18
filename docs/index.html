@@ -1697,6 +1697,9 @@ window.supabaseClient = window.supabase.createClient(SUPABASE_URL, SUPABASE_KEY)
         <button class="btn btn-ghost" id="btnImportMaterials" style="display:none;"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 21V9m0 0 4 4m-4-4-4 4"/><path d="M4 4h16"/></svg>Import Excel</button>
         <input type="file" id="importMaterialsFile" accept=".xlsx,.xls,.csv" style="display:none;">
         <button class="btn btn-sakura" id="btnAddMaterial"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"><path d="M12 5v14M5 12h14"/></svg>Tambah Bahan</button>
+        <button class="btn btn-ghost" id="btnDownloadProductTemplate" style="display:none;"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3v12m0 0 4-4m-4 4-4-4"/><path d="M4 17v3a1 1 0 0 0 1 1h14a1 1 0 0 0 1-1v-3"/></svg>Template Excel</button>
+        <button class="btn btn-ghost" id="btnImportProducts" style="display:none;"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 21V9m0 0 4 4m-4-4-4 4"/><path d="M4 4h16"/></svg>Import Excel</button>
+        <input type="file" id="importProductsFile" accept=".xlsx,.xls,.csv" style="display:none;">
         <button class="btn btn-ghost" id="btnAddProduction" style="display:none;"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.73l7 4a2 2 0 0 0 2 0l7-4A2 2 0 0 0 21 16Z"/><path d="m3.3 7 8.7 5 8.7-5"/><path d="M12 22V12"/></svg>Catat Produksi</button>
         <button class="btn btn-sakura" id="btnAddProduct" style="display:none;"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"><path d="M12 5v14M5 12h14"/></svg>Tambah Produk</button>
         <button class="btn btn-sakura" id="btnAddLocation" style="display:none;"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"><path d="M12 5v14M5 12h14"/></svg>Tambah Lokasi</button>
@@ -4703,7 +4706,16 @@ const IDEA_BANK = {"Lifestyle": ["What's In My Bag", "What's On My Desk", "Desk 
     document.getElementById('btnAddMaterial').style.display = stockTab === 'materials' ? 'inline-flex' : 'none';
     document.getElementById('btnImportMaterials').style.display = stockTab === 'materials' ? 'inline-flex' : 'none';
     document.getElementById('btnDownloadMaterialTemplate').style.display = stockTab === 'materials' ? 'inline-flex' : 'none';
+    document.getElementById('btnDownloadProductTemplate').addEventListener('click', downloadProductTemplate);
+    document.getElementById('btnImportProducts').addEventListener('click', () => document.getElementById('importProductsFile').click());
+    document.getElementById('importProductsFile').addEventListener('change', (e) => {
+      const file = e.target.files && e.target.files[0];
+      if (file) handleProductImportFile(file);
+      e.target.value = '';
+    });
     document.getElementById('btnAddProduct').style.display = stockTab === 'products' ? 'inline-flex' : 'none';
+    document.getElementById('btnImportProducts').style.display = stockTab === 'products' ? 'inline-flex' : 'none';
+    document.getElementById('btnDownloadProductTemplate').style.display = stockTab === 'products' ? 'inline-flex' : 'none';
     document.getElementById('btnAddProduction').style.display = stockTab === 'products' ? 'inline-flex' : 'none';
     document.getElementById('btnAddLocation').style.display = stockTab === 'locations' ? 'inline-flex' : 'none';
     document.getElementById('btnAddAdjustment').style.display = stockTab === 'adjustment' ? 'inline-flex' : 'none';
@@ -5665,6 +5677,170 @@ const IDEA_BANK = {"Lifestyle": ["What's In My Bag", "What's On My Desk", "Desk 
         S.persist();
         renderStockPage();
         window.__charmory.showToast(`Import selesai: ${added} bahan baru, ${updated} bahan diperbarui.`, 'success');
+      } catch (err) {
+        console.error(err);
+        window.__charmory.showToast('Gagal membaca file Excel. Pastikan formatnya sesuai template.', 'danger');
+      }
+    };
+    reader.readAsArrayBuffer(file);
+  }
+
+  /* ---------- IMPORT / TEMPLATE EXCEL PRODUK JADI ---------- */
+  function downloadProductTemplate() {
+    if (!ensureXLSX()) return;
+    const activeLocs = S.state.locations.filter((l) => l.isActive);
+    const locHeaders = activeLocs.map((l) => `Stok Awal - ${l.name}`);
+    const header = ['Nama Produk', 'SKU', 'Harga Modal', 'Harga Jual', 'Stok Minimum', ...locHeaders, 'Resep Bahan'];
+
+    const sampleRecipe = S.state.materials.length
+      ? S.state.materials.slice(0, 2).map((m) => `${m.name}:1`).join('; ')
+      : 'Resin Epoxy:5; Bunga Kering Sakura:2';
+    const mkRow = (name, sku, cost, sell, min, stockEach, recipe) =>
+      [name, sku, cost, sell, min, ...activeLocs.map(() => stockEach), recipe];
+
+    const ws = XLSX.utils.aoa_to_sheet([
+      header,
+      mkRow('Bag Charm Sakura', 'CH-SAK-01', 12000, 25000, 5, 10, sampleRecipe),
+      mkRow('Bag Charm Anime Custom', 'CH-ANI-02', 18000, 35000, 3, 0, ''),
+    ]);
+    ws['!cols'] = header.map((h) => ({ wch: Math.max(14, h.length + 2) }));
+
+    const petunjuk = XLSX.utils.aoa_to_sheet([
+      ['Petunjuk Pengisian Template Import Produk Jadi Charmory'],
+      [''],
+      ['Kolom', 'Wajib?', 'Keterangan'],
+      ['Nama Produk', 'Wajib', 'Nama produk. Dipakai buat mencocokkan produk lama kalau SKU kosong.'],
+      ['SKU', 'Opsional, disarankan', 'Kalau SKU sudah ada di sistem, produk itu DIPERBARUI (bukan dobel). Kalau kosong, dicocokkan lewat nama.'],
+      ['Harga Modal', 'Opsional', 'Harga modal per unit (angka saja).'],
+      ['Harga Jual', 'Opsional', 'Harga jual per unit (angka saja).'],
+      ['Stok Minimum', 'Opsional', 'Batas alert stok menipis.'],
+      ['Stok Awal - [Lokasi]', 'Opsional', 'Satu kolom per lokasi stok aktif. HANYA dipakai buat produk BARU (dicatat sebagai mutasi "Stok Awal"). Produk yang sudah ada tidak diubah stoknya — pakai Adjustment/Opname.'],
+      ['Resep Bahan', 'Opsional', 'Format: NamaBahan:jumlah per 1 pcs, dipisah titik koma. Contoh: Resin Epoxy:5; Bunga Kering Sakura:2. Nama bahan harus sama dengan di tab Bahan Baku. Kalau kolom ini kosong di produk lama, resepnya tidak diubah.'],
+      [''],
+      ['Catatan', '', 'Kalau kamu menambah lokasi baru, unduh template lagi supaya kolom stok awalnya ikut muncul. Import tidak memotong stok bahan baku.'],
+    ]);
+    petunjuk['!cols'] = [{ wch: 22 }, { wch: 24 }, { wch: 90 }];
+
+    const wb = XLSX.utils.book_new();
+    XLSX.utils.book_append_sheet(wb, ws, 'Produk Jadi');
+    XLSX.utils.book_append_sheet(wb, petunjuk, 'Petunjuk');
+    XLSX.writeFile(wb, 'Template_Produk_Jadi_Charmory.xlsx');
+  }
+
+  // "Resin:5; Bunga:2" -> { recipe:[{materialId, qty}], unknown:[nama] }
+  function parseRecipeText(text) {
+    const recipe = [], unknown = [];
+    String(text || '').split(/[;\n]/).map((s) => s.trim()).filter(Boolean).forEach((part) => {
+      const idx = part.lastIndexOf(':');
+      if (idx < 1) { unknown.push(part); return; }
+      const matName = part.slice(0, idx).trim();
+      const qty = numOrZero(part.slice(idx + 1));
+      const mat = S.state.materials.find((m) => m.name.trim().toLowerCase() === matName.toLowerCase());
+      if (!mat || qty <= 0) { unknown.push(matName); return; }
+      recipe.push({ materialId: mat.id, qty });
+    });
+    return { recipe, unknown };
+  }
+
+  function handleProductImportFile(file) {
+    if (!ensureXLSX()) return;
+    const reader = new FileReader();
+    reader.onload = async (e) => {
+      try {
+        const wb = XLSX.read(new Uint8Array(e.target.result), { type: 'array' });
+        const rows = XLSX.utils.sheet_to_json(wb.Sheets[wb.SheetNames[0]], { defval: '' });
+        if (!rows.length) { window.__charmory.showToast('File Excel kosong atau formatnya nggak terbaca.', 'danger'); return; }
+
+        const activeLocs = S.state.locations.filter((l) => l.isActive);
+        const plan = [];
+        const seen = new Set();
+        const skipped = [];
+        const unknownMaterials = new Set();
+        const unknownLocations = new Set();
+
+        rows.forEach((row, i) => {
+          const name = String(pickField(row, ['nama produk', 'nama', 'name']) || '').trim();
+          if (!name) return;
+          const sku = String(pickField(row, ['sku', 'kode produk']) || '').trim();
+          const dupKey = sku ? 'sku:' + sku.toLowerCase() : 'name:' + name.toLowerCase();
+          if (seen.has(dupKey)) { skipped.push(`${name} (baris ${i + 2}, duplikat di file)`); return; }
+          seen.add(dupKey);
+
+          const costRaw = pickField(row, ['harga modal', 'harga modal / unit', 'costprice']);
+          const sellRaw = pickField(row, ['harga jual', 'harga jual / unit', 'sellprice']);
+          const minRaw = pickField(row, ['stok minimum', 'stok minimum total', 'minstock']);
+          const recipeRaw = String(pickField(row, ['resep bahan', 'resep', 'recipe']) || '').trim();
+
+          let recipe = null;
+          if (recipeRaw) {
+            const parsed = parseRecipeText(recipeRaw);
+            parsed.unknown.forEach((u) => unknownMaterials.add(u));
+            recipe = parsed.recipe;
+          }
+
+          // stok awal per lokasi dari kolom "Stok Awal - NamaLokasi"
+          const initialStock = [];
+          Object.keys(row).forEach((key) => {
+            const k = normalizeHeaderKey(key);
+            if (!k.startsWith('stok awal')) return;
+            const locName = k.replace(/^stok awal\s*[-:]?\s*/, '').trim();
+            const qty = numOrZero(row[key]);
+            if (!locName || qty <= 0) return;
+            const loc = activeLocs.find((l) => l.name.trim().toLowerCase() === locName);
+            if (loc) initialStock.push({ locationId: loc.id, qty });
+            else unknownLocations.add(locName);
+          });
+
+          const existing = S.state.products.find((p) =>
+            (sku && p.sku && p.sku.trim().toLowerCase() === sku.toLowerCase()) ||
+            (!sku && p.name.trim().toLowerCase() === name.toLowerCase()));
+
+          plan.push({ name, sku, existing, recipe, initialStock,
+            costPrice: costRaw === '' || costRaw === undefined ? null : numOrZero(costRaw),
+            sellPrice: sellRaw === '' || sellRaw === undefined ? null : numOrZero(sellRaw),
+            minStock: minRaw === '' || minRaw === undefined ? null : numOrZero(minRaw) });
+        });
+
+        if (!plan.length) { window.__charmory.showToast('Nggak ada baris produk valid. Pastikan kolom "Nama Produk" terisi.', 'danger'); return; }
+
+        const newCount = plan.filter((p) => !p.existing).length;
+        const updCount = plan.length - newCount;
+        let msg = `Import produk:\n• ${newCount} produk baru\n• ${updCount} produk lama diperbarui (stok tidak diubah)`;
+        if (unknownMaterials.size) msg += `\n\n⚠️ Bahan resep tidak ditemukan & dilewati: ${[...unknownMaterials].join(', ')}`;
+        if (unknownLocations.size) msg += `\n⚠️ Lokasi stok tidak ditemukan/nonaktif: ${[...unknownLocations].join(', ')}`;
+        if (skipped.length) msg += `\n⚠️ Dilewati: ${skipped.join(', ')}`;
+        msg += '\n\nLanjut import?';
+        if (!window.confirm(msg)) return;
+
+        let added = 0, updated = 0, failed = 0;
+        for (const p of plan) {
+          if (p.existing) {
+            const merged = Object.assign({}, p.existing, {
+              name: p.name,
+              sku: p.sku || p.existing.sku,
+              costPrice: p.costPrice ?? p.existing.costPrice,
+              sellPrice: p.sellPrice ?? p.existing.sellPrice,
+              minStock: p.minStock ?? p.existing.minStock,
+              recipe: p.recipe && p.recipe.length ? p.recipe : p.existing.recipe,
+            });
+            const ok = await S.dbUpdateProduct(p.existing.id, merged);
+            if (ok) { Object.assign(p.existing, merged); updated++; } else failed++;
+          } else {
+            const inserted = await S.dbInsertProduct({
+              name: p.name, sku: p.sku, costPrice: p.costPrice || 0, sellPrice: p.sellPrice || 0,
+              minStock: p.minStock || 0, recipe: p.recipe || [],
+            });
+            if (!inserted) { failed++; continue; }
+            for (const st of p.initialStock) {
+              await S.dbInsertMovement({ productId: inserted.id, locationId: st.locationId, quantityChange: st.qty, movementType: 'initial', note: 'Stok awal dari import Excel' });
+            }
+            added++;
+          }
+        }
+
+        renderStockPage();
+        if (window.__salesModule) window.__salesModule.refreshProductOptions();
+        window.__charmory.showToast(`Import selesai: ${added} produk baru, ${updated} diperbarui${failed ? `, ${failed} gagal` : ''}.`, failed ? 'danger' : 'success');
       } catch (err) {
         console.error(err);
         window.__charmory.showToast('Gagal membaca file Excel. Pastikan formatnya sesuai template.', 'danger');
