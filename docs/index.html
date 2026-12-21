@@ -2488,6 +2488,39 @@ const IDEA_BANK = {"Lifestyle": ["What's In My Bag", "What's On My Desk", "Desk 
     };
   }
 
+  function materialRowToObj(row) {
+    return {
+      id: row.id, name: row.name, unit: row.unit || 'pcs',
+      stockPurchased: Number(row.stock_purchased) || 0, stockPending: Number(row.stock_pending) || 0,
+      unitCost: Number(row.unit_cost) || 0, minStock: Number(row.min_stock) || 0,
+      purchaseLink: row.purchase_link || '', updatedAt: (row.updated_at || '').slice(0, 10),
+    };
+  }
+  function materialObjToRow(m) {
+    return {
+      name: m.name, unit: m.unit || 'pcs',
+      stock_purchased: m.stockPurchased || 0, stock_pending: m.stockPending || 0,
+      unit_cost: m.unitCost || 0, min_stock: m.minStock || 0,
+      purchase_link: m.purchaseLink || null, updated_at: new Date().toISOString(),
+    };
+  }
+  function expenseRowToObj(row) {
+    return { id: row.id, date: row.expense_date, category: row.category, amount: Number(row.amount) || 0, note: row.note || '' };
+  }
+  function expenseObjToRow(e) {
+    return { expense_date: e.date, category: e.category || 'Lainnya', amount: e.amount || 0, note: e.note || null };
+  }
+  function targetRowToObj(row) {
+    return { id: row.id, date: row.target_date, targetQty: Number(row.target_qty) || 0, targetRevenue: Number(row.target_revenue) || 0 };
+  }
+  function productionRowToObj(row) {
+    return {
+      id: row.id, date: row.production_date, productId: row.product_id, productName: row.product_name || '',
+      qty: Number(row.qty) || 0, locationId: row.location_id, locationName: row.location_name || '',
+      materialsUsed: Array.isArray(row.materials_used) ? row.materials_used : [],
+    };
+  }
+
   /* ---------- Stok terhitung dari Mutasi Stok (ledger) — sumber kebenaran ---------- */
   function totalStock(p) {
     const productId = typeof p === 'string' ? p : p.id;
@@ -2616,45 +2649,19 @@ const IDEA_BANK = {"Lifestyle": ["What's In My Bag", "What's On My Desk", "Desk 
   }
 
   async function load() {
-    // --- bagian lokal (localStorage): bahan baku, target harian, sales lama, produksi, pengeluaran ---
-    // (belum dipindah ke Supabase — menyusul di tahap berikutnya)
-    let hadLocalData = false;
-    try {
-      const raw = localStorage.getItem(STORE_KEY);
-      if (raw) {
-        const parsed = JSON.parse(raw);
-        if (parsed && typeof parsed === 'object') {
-          state.materials = parsed.materials || [];
-          state.dailyTargets = parsed.dailyTargets || [];
-          state.sales = parsed.sales || [];
-          state.productions = parsed.productions || [];
-          state.expenses = parsed.expenses || [];
-          migrate();
-          hadLocalData = true;
-        }
-      }
-    } catch (e) {
-      console.warn('Gagal load data lokal, pakai seed.', e);
-    }
-    if (!hadLocalData) {
-      const seed = seedData();
-      Object.assign(state, seed);
-    }
-    persist();
-
-    // --- bagian Supabase: lokasi stok, produk, mutasi stok, adjustment, opname ---
     const sb = window.supabaseClient;
-    if (!sb) return;
-    const { data: { session } } = await sb.auth.getSession();
-    if (!session) {
+    const emptyAll = () => {
+      state.materials = []; state.dailyTargets = []; state.sales = []; state.productions = []; state.expenses = [];
       state.locations = []; state.products = []; state.movements = [];
       state.adjustments = []; state.opnameSessions = []; state.opnameItems = [];
       state.salesChannels = []; state.salesTransactions = []; state.salesTransactionItems = [];
-      return;
-    }
+    };
+    if (!sb) return;
+    const { data: { session } } = await sb.auth.getSession();
+    if (!session) { emptyAll(); return; }
     window.__currentUserId = session.user.id;
 
-    const [locRes, prdRes, movRes, adjRes, opsRes, opiRes, chnRes, txnRes, txiRes] = await Promise.all([
+    const [locRes, prdRes, movRes, adjRes, opsRes, opiRes, chnRes, txnRes, txiRes, matRes, expRes, tgtRes, proRes] = await Promise.all([
       sb.from('stock_locations').select('*').order('sort_order', { ascending: true }),
       sb.from('products').select('*').order('name', { ascending: true }),
       sb.from('stock_movements').select('*').order('created_at', { ascending: false }),
@@ -2664,12 +2671,14 @@ const IDEA_BANK = {"Lifestyle": ["What's In My Bag", "What's On My Desk", "Desk 
       sb.from('sales_channels').select('*').order('sort_order', { ascending: true }),
       sb.from('sales_transactions').select('*').order('transaction_date', { ascending: false }),
       sb.from('sales_transaction_items').select('*'),
+      sb.from('materials').select('*').order('name', { ascending: true }),
+      sb.from('expenses').select('*').order('expense_date', { ascending: false }),
+      sb.from('daily_targets').select('*').order('target_date', { ascending: false }),
+      sb.from('productions').select('*').order('production_date', { ascending: false }),
     ]);
-    if (locRes.error) console.error('Gagal memuat stock_locations', locRes.error);
-    if (prdRes.error) console.error('Gagal memuat products', prdRes.error);
-    if (movRes.error) console.error('Gagal memuat stock_movements', movRes.error);
-    if (chnRes.error) console.error('Gagal memuat sales_channels', chnRes.error);
-    if (txnRes.error) console.error('Gagal memuat sales_transactions', txnRes.error);
+    [['stock_locations', locRes], ['products', prdRes], ['stock_movements', movRes], ['sales_channels', chnRes],
+    ['sales_transactions', txnRes], ['materials', matRes], ['expenses', expRes], ['daily_targets', tgtRes], ['productions', proRes]]
+      .forEach(([n, r]) => { if (r.error) console.error('Gagal memuat ' + n, r.error); });
 
     state.locations = (locRes.data || []).map(locationRowToObj);
     state.products = (prdRes.data || []).map(productRowToObj);
@@ -2680,21 +2689,15 @@ const IDEA_BANK = {"Lifestyle": ["What's In My Bag", "What's On My Desk", "Desk 
     state.salesChannels = (chnRes.data || []).map(channelRowToObj);
     state.salesTransactions = (txnRes.data || []).map(transactionRowToObj);
     state.salesTransactionItems = (txiRes.data || []).map(transactionItemRowToObj);
+    state.materials = (matRes.data || []).map(materialRowToObj);
+    state.expenses = (expRes.data || []).map(expenseRowToObj);
+    state.dailyTargets = (tgtRes.data || []).map(targetRowToObj);
+    state.productions = (proRes.data || []).map(productionRowToObj);
+    state.sales = [];
   }
 
-  function persist() {
-    try {
-      localStorage.setItem(STORE_KEY, JSON.stringify({
-        materials: state.materials,
-        dailyTargets: state.dailyTargets,
-        sales: state.sales,
-        productions: state.productions,
-        expenses: state.expenses,
-      }));
-    } catch (e) {
-      console.error('Gagal menyimpan data lokal', e);
-    }
-  }
+  // Semua data sekarang di Supabase. Dibiarkan no-op supaya sisa pemanggilan lama tidak error.
+  function persist() {}
 
   /* ---------- CRUD Supabase: Lokasi Stok ---------- */
   async function dbInsertLocation(name) {
@@ -2822,6 +2825,257 @@ const IDEA_BANK = {"Lifestyle": ["What's In My Bag", "What's On My Desk", "Desk 
     state.opnameItems = state.opnameItems.concat(insertedItems.map(opnameItemRowToObj));
     return true;
   }
+
+  /* ---------- CRUD Supabase: Bahan Baku ---------- */
+  async function dbInsertMaterial(m) {
+    const sb = window.supabaseClient;
+    const row = materialObjToRow(m); row.user_id = window.__currentUserId;
+    const { data, error } = await sb.from('materials').insert(row).select().single();
+    if (error) { console.error(error); window.__charmory.showToast('Gagal menambah bahan: ' + error.message, 'danger'); return null; }
+    const obj = materialRowToObj(data);
+    state.materials.push(obj);
+    return obj;
+  }
+  async function dbUpdateMaterial(id, m) {
+    const sb = window.supabaseClient;
+    const { error } = await sb.from('materials').update(materialObjToRow(m)).eq('id', id);
+    if (error) { console.error(error); window.__charmory.showToast('Gagal menyimpan bahan: ' + error.message, 'danger'); return false; }
+    const local = state.materials.find((x) => x.id === id);
+    if (local) Object.assign(local, m, { updatedAt: todayStr() });
+    return true;
+  }
+  async function dbDeleteMaterial(id) {
+    const sb = window.supabaseClient;
+    const { error } = await sb.from('materials').delete().eq('id', id);
+    if (error) { console.error(error); window.__charmory.showToast('Gagal menghapus bahan: ' + error.message, 'danger'); return false; }
+    state.materials = state.materials.filter((x) => x.id !== id);
+    return true;
+  }
+  // potong stok bahan "Sudah Dibeli" sesuai pemakaian resep: usage = [{materialId, needed}]
+  async function dbDeductMaterials(usage) {
+    const sb = window.supabaseClient;
+    let allOk = true;
+    for (const u of usage) {
+      const mat = state.materials.find((m) => m.id === u.materialId);
+      if (!mat) continue;
+      const newStock = (mat.stockPurchased || 0) - u.needed;
+      const { error } = await sb.from('materials').update({ stock_purchased: newStock, updated_at: new Date().toISOString() }).eq('id', mat.id);
+      if (error) { console.error(error); allOk = false; window.__charmory.showToast('Gagal memotong stok bahan "' + mat.name + '": ' + error.message, 'danger'); continue; }
+      mat.stockPurchased = newStock; mat.updatedAt = todayStr();
+    }
+    return allOk;
+  }
+
+  /* ---------- CRUD Supabase: Pengeluaran ---------- */
+  async function dbInsertExpense(e) {
+    const sb = window.supabaseClient;
+    const row = expenseObjToRow(e); row.user_id = window.__currentUserId;
+    const { data, error } = await sb.from('expenses').insert(row).select().single();
+    if (error) { console.error(error); window.__charmory.showToast('Gagal menyimpan pengeluaran: ' + error.message, 'danger'); return null; }
+    const obj = expenseRowToObj(data);
+    state.expenses.unshift(obj);
+    return obj;
+  }
+  async function dbInsertExpensesBulk(list) {
+    const sb = window.supabaseClient;
+    const rows = list.map((e) => Object.assign(expenseObjToRow(e), { user_id: window.__currentUserId }));
+    const added = [];
+    for (let i = 0; i < rows.length; i += 200) {
+      const { data, error } = await sb.from('expenses').insert(rows.slice(i, i + 200)).select();
+      if (error) { console.error(error); window.__charmory.showToast('Gagal import pengeluaran: ' + error.message, 'danger'); break; }
+      added.push(...data.map(expenseRowToObj));
+    }
+    state.expenses = added.concat(state.expenses);
+    return added.length === rows.length;
+  }
+  async function dbUpdateExpense(id, e) {
+    const sb = window.supabaseClient;
+    const { error } = await sb.from('expenses').update(expenseObjToRow(e)).eq('id', id);
+    if (error) { console.error(error); window.__charmory.showToast('Gagal mengubah pengeluaran: ' + error.message, 'danger'); return false; }
+    const local = state.expenses.find((x) => x.id === id);
+    if (local) Object.assign(local, e);
+    return true;
+  }
+  async function dbDeleteExpense(id) {
+    const sb = window.supabaseClient;
+    const { error } = await sb.from('expenses').delete().eq('id', id);
+    if (error) { console.error(error); window.__charmory.showToast('Gagal menghapus pengeluaran: ' + error.message, 'danger'); return false; }
+    state.expenses = state.expenses.filter((x) => x.id !== id);
+    return true;
+  }
+
+  /* ---------- CRUD Supabase: Target Harian ---------- */
+  async function dbInsertTarget(t) {
+    const sb = window.supabaseClient;
+    const row = { target_date: t.date, target_qty: t.targetQty || 0, target_revenue: t.targetRevenue || 0, user_id: window.__currentUserId };
+    const { data, error } = await sb.from('daily_targets').insert(row).select().single();
+    if (error) {
+      console.error(error);
+      window.__charmory.showToast(error.code === '23505' ? 'Target untuk tanggal ini sudah ada. Ubah yang sudah ada saja.' : 'Gagal menyimpan target: ' + error.message, 'danger');
+      return null;
+    }
+    const obj = targetRowToObj(data);
+    state.dailyTargets.push(obj);
+    return obj;
+  }
+  async function dbUpdateTarget(id, t) {
+    const sb = window.supabaseClient;
+    const { error } = await sb.from('daily_targets').update({ target_date: t.date, target_qty: t.targetQty || 0, target_revenue: t.targetRevenue || 0 }).eq('id', id);
+    if (error) {
+      console.error(error);
+      window.__charmory.showToast(error.code === '23505' ? 'Sudah ada target di tanggal itu.' : 'Gagal mengubah target: ' + error.message, 'danger');
+      return false;
+    }
+    const local = state.dailyTargets.find((x) => x.id === id);
+    if (local) Object.assign(local, t);
+    return true;
+  }
+  async function dbDeleteTarget(id) {
+    const sb = window.supabaseClient;
+    const { error } = await sb.from('daily_targets').delete().eq('id', id);
+    if (error) { console.error(error); window.__charmory.showToast('Gagal menghapus target: ' + error.message, 'danger'); return false; }
+    state.dailyTargets = state.dailyTargets.filter((x) => x.id !== id);
+    return true;
+  }
+
+  /* ---------- CRUD Supabase: Riwayat Produksi ---------- */
+  async function dbInsertProduction(p) {
+    const sb = window.supabaseClient;
+    const row = {
+      production_date: p.date, product_id: p.productId || null, product_name: p.productName,
+      qty: p.qty, location_id: p.locationId || null, location_name: p.locationName || null,
+      materials_used: p.materialsUsed || [], user_id: window.__currentUserId,
+    };
+    const { data, error } = await sb.from('productions').insert(row).select().single();
+    if (error) { console.error(error); window.__charmory.showToast('Gagal menyimpan riwayat produksi: ' + error.message, 'danger'); return null; }
+    const obj = productionRowToObj(data);
+    state.productions.unshift(obj);
+    return obj;
+  }
+  async function dbDeleteProduction(id) {
+    const sb = window.supabaseClient;
+    const { error } = await sb.from('productions').delete().eq('id', id);
+    if (error) { console.error(error); window.__charmory.showToast('Gagal menghapus riwayat produksi: ' + error.message, 'danger'); return false; }
+    state.productions = state.productions.filter((x) => x.id !== id);
+    return true;
+  }
+
+  /* ---------- MIGRASI SEKALI JALAN: localStorage -> Supabase ---------- */
+  const MIGRATION_FLAG = 'charmory_migrated_to_db_v1_';
+  let migrationBusy = false, migrationPrompted = false;
+
+  async function migrateLocalToDb() {
+    const uidNow = window.__currentUserId;
+    if (!uidNow || migrationBusy || migrationPrompted) return false;
+    if (localStorage.getItem(MIGRATION_FLAG + uidNow)) return false;
+    const rawStr = localStorage.getItem(STORE_KEY);
+    if (!rawStr) return false;
+    let raw; try { raw = JSON.parse(rawStr); } catch (e) { return false; }
+    if (!raw || typeof raw !== 'object') return false;
+
+    const nM = (raw.materials || []).length, nE = (raw.expenses || []).length;
+    const nT = (raw.dailyTargets || []).length, nP = (raw.productions || []).length;
+    if (!nM && !nE && !nT && !nP) { localStorage.setItem(MIGRATION_FLAG + uidNow, '1'); return false; }
+
+    migrationPrompted = true;
+    const okGo = window.confirm(
+      `Ditemukan data lama di browser ini:\n• ${nM} bahan baku\n• ${nE} pengeluaran\n• ${nT} target harian\n• ${nP} riwayat produksi\n\n` +
+      `Pindahkan ke database sekarang? (Data contoh bawaan versi lama ikut terbawa, bisa dihapus manual. Jangan klik OK kalau data ini sudah pernah dipindahkan dari browser lain, nanti dobel.)`
+    );
+    if (!okGo) return false;
+
+    migrationBusy = true;
+    const sb = window.supabaseClient;
+    const toast = window.__charmory.showToast;
+    try {
+      // 1) Bahan baku (gabungkan nama kembar, konversi format sangat lama)
+      const byName = new Map();
+      (raw.materials || []).forEach((m) => {
+        const key = (m.name || '').trim().toLowerCase();
+        if (!key) return;
+        const legacyPending = m.paymentStatus === 'Belum Dibeli';
+        const sp = Number(m.stockPurchased !== undefined ? m.stockPurchased : (legacyPending ? 0 : (m.stock || 0))) || 0;
+        const sd = Number(m.stockPending !== undefined ? m.stockPending : (legacyPending ? (m.stock || 0) : 0)) || 0;
+        if (byName.has(key)) {
+          const t = byName.get(key);
+          t.stockPurchased += sp; t.stockPending += sd; t.oldIds.push(m.id);
+          if (!t.purchaseLink && m.purchaseLink) t.purchaseLink = m.purchaseLink;
+        } else {
+          byName.set(key, { name: m.name.trim(), unit: m.unit || 'pcs', stockPurchased: sp, stockPending: sd,
+            unitCost: Number(m.unitCost) || 0, minStock: Number(m.minStock) || 0, purchaseLink: m.purchaseLink || '', oldIds: [m.id] });
+        }
+      });
+      const idMap = {}; // id lama -> uuid baru
+      for (const [key, t] of byName) {
+        let target = state.materials.find((m) => m.name.trim().toLowerCase() === key); // kalau sudah ada di DB, pakai itu
+        if (!target) target = await dbInsertMaterial(t);
+        if (!target) throw new Error('Gagal memindahkan bahan "' + t.name + '"');
+        t.oldIds.forEach((oid) => { idMap[oid] = target.id; });
+      }
+
+      // 2) Perbaiki resep produk (materialId lama -> uuid baru)
+      for (const p of state.products) {
+        let changed = false;
+        const newRecipe = (p.recipe || []).map((r) => {
+          if (idMap[r.materialId]) { changed = true; return Object.assign({}, r, { materialId: idMap[r.materialId] }); }
+          return r;
+        });
+        if (changed) {
+          const ok = await dbUpdateProduct(p.id, Object.assign({}, p, { recipe: newRecipe }));
+          if (ok) p.recipe = newRecipe;
+        }
+      }
+
+      // 3) Pengeluaran
+      const expRows = (raw.expenses || []).filter((e) => e.date && Number(e.amount) > 0).map((e) => ({
+        user_id: uidNow, expense_date: e.date, category: e.category || 'Lainnya', amount: Number(e.amount) || 0, note: e.note || null,
+      }));
+      for (let i = 0; i < expRows.length; i += 200) {
+        const { error } = await sb.from('expenses').insert(expRows.slice(i, i + 200));
+        if (error) throw error;
+      }
+
+      // 4) Target harian
+      const tgtRows = (raw.dailyTargets || []).filter((t) => t.date).map((t) => ({
+        user_id: uidNow, target_date: t.date, target_qty: Number(t.targetQty) || 0, target_revenue: Number(t.targetRevenue) || 0,
+      }));
+      if (tgtRows.length) {
+        const { error } = await sb.from('daily_targets').upsert(tgtRows, { onConflict: 'user_id,target_date' });
+        if (error) throw error;
+      }
+
+      // 5) Riwayat produksi
+      const proRows = (raw.productions || []).filter((pr) => pr.date).map((pr) => ({
+        user_id: uidNow, production_date: pr.date,
+        product_id: state.products.some((p) => p.id === pr.productId) ? pr.productId : null,
+        product_name: pr.productName || null, qty: Number(pr.qty) || 0,
+        location_id: state.locations.some((l) => l.id === pr.locationId) ? pr.locationId : null,
+        location_name: pr.locationName || pr.channel || null,
+        materials_used: (pr.materialsUsed || []).map((u) => Object.assign({}, u, { materialId: idMap[u.materialId] || u.materialId })),
+      }));
+      for (let i = 0; i < proRows.length; i += 200) {
+        const { error } = await sb.from('productions').insert(proRows.slice(i, i + 200));
+        if (error) throw error;
+      }
+
+      // 6) Selesai: tandai, simpan cadangan, bersihkan key lama
+      localStorage.setItem(MIGRATION_FLAG + uidNow, '1');
+      localStorage.setItem(STORE_KEY + '_backup', rawStr);
+      localStorage.removeItem(STORE_KEY);
+      await load();
+      toast(`Migrasi selesai: ${nM} bahan, ${nE} pengeluaran, ${nT} target, ${nP} produksi sudah di database.`, 'success');
+      return true;
+    } catch (err) {
+      console.error(err);
+      toast('Migrasi berhenti di tengah jalan: ' + (err.message || err) + '. Data lokal aman, coba refresh untuk mengulang.', 'danger');
+      migrationPrompted = false;
+      await load();
+      return false;
+    } finally {
+      migrationBusy = false;
+    }
+  }
+
 
   function materialById(id) {
     return state.materials.find((m) => m.id === id) || null;
@@ -2991,6 +3245,10 @@ const IDEA_BANK = {"Lifestyle": ["What's In My Bag", "What's On My Desk", "Desk 
     dbInsertAdjustment, dbStartOpnameSession, dbFinishOpname,
     dbInsertChannel, dbRenameChannel, dbSetChannelActive,
     dbCreateTransaction, dbSetTransactionStatus, dbUpdateTransactionMeta, dbDeleteTransaction, transactionExists,
+    dbInsertMaterial, dbUpdateMaterial, dbDeleteMaterial, dbDeductMaterials,
+    dbInsertExpense, dbInsertExpensesBulk, dbUpdateExpense, dbDeleteExpense,
+    dbInsertTarget, dbUpdateTarget, dbDeleteTarget,
+    dbInsertProduction, dbDeleteProduction, migrateLocalToDb,
   };
 })();
 
@@ -4714,8 +4972,6 @@ const IDEA_BANK = {"Lifestyle": ["What's In My Bag", "What's On My Desk", "Desk 
     document.getElementById('btnAddMaterial').style.display = stockTab === 'materials' ? 'inline-flex' : 'none';
     document.getElementById('btnImportMaterials').style.display = stockTab === 'materials' ? 'inline-flex' : 'none';
     document.getElementById('btnDownloadMaterialTemplate').style.display = stockTab === 'materials' ? 'inline-flex' : 'none';
-    document.getElementById('btnDownloadProductTemplate').addEventListener('click', downloadProductTemplate);
-    document.getElementById('btnImportProducts').addEventListener('click', () => document.getElementById('importProductsFile').click());
     document.getElementById('importProductsFile').addEventListener('change', (e) => {
       const file = e.target.files && e.target.files[0];
       if (file) handleProductImportFile(file);
@@ -4850,7 +5106,7 @@ const IDEA_BANK = {"Lifestyle": ["What's In My Bag", "What's On My Desk", "Desk 
     document.body.style.overflow = '';
     editingMaterialId = null;
   }
-  function saveMaterial() {
+  async function saveMaterial() {
     const name = document.getElementById('mat-name').value.trim();
     if (!name) { window.__charmory.showToast('Nama bahan wajib diisi.', 'danger'); return; }
     const data = {
@@ -4861,30 +5117,37 @@ const IDEA_BANK = {"Lifestyle": ["What's In My Bag", "What's On My Desk", "Desk 
       unitCost: numOrZero(document.getElementById('mat-unitcost').value),
       minStock: numOrZero(document.getElementById('mat-minstock').value),
       purchaseLink: document.getElementById('mat-purchaselink').value.trim(),
-      updatedAt: S.todayStr(),
     };
-    if (editingMaterialId) {
-      const idx = S.state.materials.findIndex(m => m.id === editingMaterialId);
-      if (idx > -1) S.state.materials[idx] = Object.assign({}, S.state.materials[idx], data);
-      window.__charmory.showToast('Bahan baku diperbarui.', 'success');
-    } else {
-      // kalau nama bahan sudah ada, gabungkan stoknya ke baris yang sama biar nggak duplikat
-      const existing = S.state.materials.find((m) => m.name.trim().toLowerCase() === name.toLowerCase());
-      if (existing) {
-        existing.stockPurchased = (existing.stockPurchased || 0) + data.stockPurchased;
-        existing.stockPending = (existing.stockPending || 0) + data.stockPending;
-        existing.unitCost = data.unitCost || existing.unitCost;
-        existing.minStock = data.minStock || existing.minStock;
-        existing.purchaseLink = data.purchaseLink || existing.purchaseLink;
-        existing.updatedAt = data.updatedAt;
-        window.__charmory.showToast('Bahan sudah ada — stoknya digabung ke baris yang sama.', 'success');
+    const btnSave = document.getElementById('btnSaveMatModal');
+    btnSave.disabled = true;
+    try {
+      if (editingMaterialId) {
+        const ok = await S.dbUpdateMaterial(editingMaterialId, data);
+        if (!ok) return;
+        window.__charmory.showToast('Bahan baku diperbarui.', 'success');
       } else {
-        data.id = S.uid('MAT');
-        S.state.materials.push(data);
-        window.__charmory.showToast('Bahan baku ditambahkan.', 'success');
+        const existing = S.state.materials.find((m) => m.name.trim().toLowerCase() === name.toLowerCase());
+        if (existing) {
+          // nama sudah ada: gabungkan stoknya ke baris yang sama biar nggak duplikat
+          const ok = await S.dbUpdateMaterial(existing.id, {
+            name: existing.name, unit: existing.unit,
+            stockPurchased: (existing.stockPurchased || 0) + data.stockPurchased,
+            stockPending: (existing.stockPending || 0) + data.stockPending,
+            unitCost: data.unitCost || existing.unitCost,
+            minStock: data.minStock || existing.minStock,
+            purchaseLink: data.purchaseLink || existing.purchaseLink,
+          });
+          if (!ok) return;
+          window.__charmory.showToast('Bahan sudah ada, stoknya digabung ke baris yang sama.', 'success');
+        } else {
+          const inserted = await S.dbInsertMaterial(data);
+          if (!inserted) return;
+          window.__charmory.showToast('Bahan baku ditambahkan.', 'success');
+        }
       }
+    } finally {
+      btnSave.disabled = false;
     }
-    S.persist();
     closeMaterialModal();
     renderStockPage();
   }
@@ -5062,13 +5325,7 @@ const IDEA_BANK = {"Lifestyle": ["What's In My Bag", "What's On My Desk", "Desk 
         for (const row of initialRows) {
           await S.dbInsertMovement({ productId: inserted.id, locationId: row.locationId, quantityChange: row.qty, movementType: 'initial', note: 'Stok awal saat produk dibuat' });
         }
-        if (usage.length) {
-          usage.forEach((u) => {
-            const mat = S.state.materials.find((m) => m.id === u.materialId);
-            if (mat) { mat.stockPurchased = (mat.stockPurchased || 0) - u.needed; mat.updatedAt = S.todayStr(); }
-          });
-          S.persist();
-        }
+        if (usage.length) await S.dbDeductMaterials(usage);
         window.__charmory.showToast('Produk ditambahkan.' + (usage.length ? ' Bahan otomatis terpotong sesuai resep.' : ''), 'success');
       }
     }
@@ -6016,6 +6273,9 @@ const IDEA_BANK = {"Lifestyle": ["What's In My Bag", "What's On My Desk", "Desk 
       if (file) handleMaterialImportFile(file);
       e.target.value = '';
     });
+
+    document.getElementById('btnDownloadProductTemplate').addEventListener('click', downloadProductTemplate);
+    document.getElementById('btnImportProducts').addEventListener('click', () => document.getElementById('importProductsFile').click());
 
     document.getElementById('btnAddTarget').addEventListener('click', () => openTargetModal());
     document.getElementById('closeTargetModal').addEventListener('click', closeTargetModal);
