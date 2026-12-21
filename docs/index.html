@@ -8402,44 +8402,79 @@ function handleUserSession(session) {
       return button ? button.dataset[attr[1]] : '';
     }
 
-    function updateSelection(table, countEl, actionButton) {
+    function updateSelection(table, countEl, actionButton, selectVisible, currentPageRows, pageInfo, pageSummary, previousButton, nextButton, currentPage, pageCount, filteredCount, pageSize) {
       const selected = Array.from(table.querySelectorAll('[data-row-select]:checked'));
       countEl.textContent = selected.length ? `${selected.length} dipilih` : 'Belum ada pilihan';
       actionButton.disabled = selected.length === 0;
-      const allVisible = Array.from(table.querySelectorAll('tbody tr'))
-        .filter((row) => !row.hidden && row.querySelector('[data-row-select]'));
+      const allVisible = currentPageRows.filter((row) => row.querySelector('[data-row-select]'));
       const selectedVisible = allVisible.filter((row) => row.querySelector('[data-row-select]').checked);
       const selectAll = table.querySelector('[data-select-all]');
-      const visibleToggle = toolbar.querySelector('[data-select-visible]');
       if (selectAll) {
         selectAll.checked = allVisible.length > 0 && selectedVisible.length === allVisible.length;
         selectAll.indeterminate = selectedVisible.length > 0 && selectedVisible.length < allVisible.length;
       }
-      visibleToggle.checked = allVisible.length > 0 && selectedVisible.length === allVisible.length;
+      selectVisible.checked = allVisible.length > 0 && selectedVisible.length === allVisible.length;
+      const firstRow = filteredCount ? ((currentPage - 1) * pageSize) + 1 : 0;
+      const lastRow = Math.min(currentPage * pageSize, filteredCount);
+      pageSummary.textContent = filteredCount
+        ? `Menampilkan ${firstRow}–${lastRow} dari ${filteredCount} baris`
+        : 'Tidak ada baris yang cocok';
+      pageInfo.textContent = `Halaman ${currentPage} / ${pageCount}`;
+      previousButton.disabled = currentPage <= 1;
+      nextButton.disabled = currentPage >= pageCount;
     }
 
     function enhanceTable(table) {
       if (table.dataset.tableTools === 'ready' || table.closest('.txn-detail-row') || !table.closest('.screen')) return;
       table.dataset.tableTools = 'ready';
       const wrap = table.closest('.table-wrap') || table.parentElement;
-      if (!wrap) return;
+      if (!wrap) {
+        delete table.dataset.tableTools;
+        return;
+      }
       const host = table.closest('#materialsGrid, #productsGrid, #productionsGrid, #targetsGrid, #expenseLogGrid, #salesLogGrid');
       const type = host ? tableTypes[host.id] : '';
       const toolbar = document.createElement('div');
-      toolbar.style.cssText = 'display:flex;align-items:center;gap:10px;flex-wrap:wrap;margin:0 0 10px;';
+      toolbar.style.cssText = 'display:flex;align-items:center;gap:10px;flex-wrap:wrap;margin:0 0 10px;padding:10px 12px;border:1px solid var(--line);border-radius:12px;background:var(--paper);';
       toolbar.innerHTML = `
         <input type="search" aria-label="Cari dalam tabel" placeholder="Cari data..."
           style="min-width:220px;max-width:100%;padding:9px 12px;border:1px solid var(--line);border-radius:10px;background:var(--surface);color:var(--ink);font:inherit;">
         <label style="display:flex;align-items:center;gap:6px;font-size:12px;color:var(--ink-soft);">
-          <input type="checkbox" data-select-visible> Pilih semua yang tampil
+          Baris per halaman
+          <select data-page-size aria-label="Jumlah baris per halaman" style="padding:8px;border:1px solid var(--line);border-radius:8px;background:var(--surface);color:var(--ink);">
+            <option value="10">10</option><option value="20" selected>20</option><option value="50">50</option><option value="100">100</option>
+          </select>
+        </label>
+        <label style="display:flex;align-items:center;gap:6px;font-size:12px;color:var(--ink-soft);">
+          <input type="checkbox" data-select-visible> Pilih semua di halaman
         </label>
         <span data-selection-count style="font-size:12px;color:var(--ink-faint);">Belum ada pilihan</span>
         <button type="button" class="btn btn-ghost btn-sm" data-bulk-delete style="color:#B84A3E;${type ? '' : 'display:none;'}">Hapus terpilih</button>`;
       wrap.insertBefore(toolbar, table);
       const search = toolbar.querySelector('input[type="search"]');
+      const pageSizeSelect = toolbar.querySelector('[data-page-size]');
       const selectVisible = toolbar.querySelector('[data-select-visible]');
       const countEl = toolbar.querySelector('[data-selection-count]');
       const deleteButton = toolbar.querySelector('[data-bulk-delete]');
+      const pager = document.createElement('div');
+      pager.style.cssText = 'display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap;margin-top:10px;';
+      pager.innerHTML = `
+        <span data-page-summary style="font-size:12px;color:var(--ink-faint);"></span>
+        <div style="display:flex;align-items:center;gap:8px;">
+          <button type="button" class="btn btn-ghost btn-sm" data-page-prev>‹ Sebelumnya</button>
+          <span data-page-info style="font-size:12px;color:var(--ink-soft);white-space:nowrap;"></span>
+          <button type="button" class="btn btn-ghost btn-sm" data-page-next>Berikutnya ›</button>
+        </div>`;
+      wrap.insertBefore(pager, table.nextSibling);
+      const pageSummary = pager.querySelector('[data-page-summary]');
+      const pageInfo = pager.querySelector('[data-page-info]');
+      const previousButton = pager.querySelector('[data-page-prev]');
+      const nextButton = pager.querySelector('[data-page-next]');
+      let currentPage = 1;
+      let filteredCount = 0;
+      let pageCount = 1;
+      let pageSize = 20;
+      let currentPageRows = [];
 
       if (table.tHead && table.tHead.rows.length) {
         const headerCell = table.tHead.rows[0].insertCell(0);
@@ -8465,41 +8500,63 @@ function handleUserSession(session) {
 
       function applySearch() {
         const query = search.value.trim().toLocaleLowerCase('id-ID');
-        let previousVisible = true;
-        Array.from(table.tBodies).forEach((tbody) => {
-          Array.from(tbody.rows).forEach((row) => {
-            if (row.classList.contains('txn-detail-row')) {
-              row.hidden = !previousVisible;
-              return;
-            }
-            const matches = !query || row.textContent.toLocaleLowerCase('id-ID').includes(query);
-            row.hidden = !matches;
-            previousVisible = matches;
-          });
+        pageSize = Number(pageSizeSelect.value);
+        const bodyRows = Array.from(table.tBodies).flatMap((tbody) => Array.from(tbody.rows));
+        const dataRows = bodyRows.filter((row) => !row.classList.contains('txn-detail-row') && !row.querySelector('td[colspan]'));
+        const filteredRows = dataRows.filter((row) => !query || row.textContent.toLocaleLowerCase('id-ID').includes(query));
+        filteredCount = filteredRows.length;
+        pageCount = Math.max(1, Math.ceil(filteredCount / pageSize));
+        currentPage = Math.min(currentPage, pageCount);
+        const firstIndex = (currentPage - 1) * pageSize;
+        currentPageRows = filteredRows.slice(firstIndex, firstIndex + pageSize);
+        const pageRows = new Set(currentPageRows);
+        let previousVisible = false;
+        bodyRows.forEach((row) => {
+          if (row.classList.contains('txn-detail-row')) {
+            row.hidden = !previousVisible;
+            return;
+          }
+          if (row.querySelector('td[colspan]')) {
+            row.hidden = Boolean(query) || filteredCount > 0;
+            previousVisible = !row.hidden;
+            return;
+          }
+          row.hidden = !pageRows.has(row);
+          previousVisible = !row.hidden;
         });
-        updateSelection(table, countEl, deleteButton);
+        updateSelection(table, countEl, deleteButton, selectVisible, currentPageRows, pageInfo, pageSummary, previousButton, nextButton, currentPage, pageCount, filteredCount, pageSize);
       }
       search.addEventListener('input', applySearch);
+      pageSizeSelect.addEventListener('change', () => {
+        currentPage = 1;
+        applySearch();
+      });
+      previousButton.addEventListener('click', () => {
+        if (currentPage <= 1) return;
+        currentPage--;
+        applySearch();
+      });
+      nextButton.addEventListener('click', () => {
+        if (currentPage >= pageCount) return;
+        currentPage++;
+        applySearch();
+      });
       const selectAll = table.querySelector('[data-select-all]');
       if (selectAll) {
         selectAll.addEventListener('change', () => {
-          Array.from(table.tBodies).forEach((tbody) => {
-            Array.from(tbody.rows).forEach((row) => {
-              const checkbox = row.querySelector('[data-row-select]');
-              if (checkbox && !row.hidden) checkbox.checked = selectAll.checked;
-            });
+          currentPageRows.forEach((row) => {
+            const checkbox = row.querySelector('[data-row-select]');
+            if (checkbox) checkbox.checked = selectAll.checked;
           });
-          updateSelection(table, countEl, deleteButton);
+          updateSelection(table, countEl, deleteButton, selectVisible, currentPageRows, pageInfo, pageSummary, previousButton, nextButton, currentPage, pageCount, filteredCount, pageSize);
         });
       }
       selectVisible.addEventListener('change', () => {
-        Array.from(table.tBodies).forEach((tbody) => {
-          Array.from(tbody.rows).forEach((row) => {
-            const checkbox = row.querySelector('[data-row-select]');
-            if (checkbox && !row.hidden) checkbox.checked = selectVisible.checked;
-          });
+        currentPageRows.forEach((row) => {
+          const checkbox = row.querySelector('[data-row-select]');
+          if (checkbox) checkbox.checked = selectVisible.checked;
         });
-        updateSelection(table, countEl, deleteButton);
+        updateSelection(table, countEl, deleteButton, selectVisible, currentPageRows, pageInfo, pageSummary, previousButton, nextButton, currentPage, pageCount, filteredCount, pageSize);
       });
 
       deleteButton.addEventListener('click', async () => {
@@ -8544,7 +8601,7 @@ function handleUserSession(session) {
           failed ? 'danger' : 'success'
         );
       });
-      updateSelection(table, countEl, deleteButton);
+      applySearch();
     }
 
     function enhanceAllTables() {
@@ -8555,6 +8612,7 @@ function handleUserSession(session) {
   }
 
   function init() {
+    initTableTools();
     S.load();
     window.__stockModule.initStockEvents();
     window.__stockModule.renderStockPage();
@@ -8565,7 +8623,6 @@ function handleUserSession(session) {
     initModuleCards();
     initSidebarToggle();
     initGlobalEscape();
-    initTableTools();
   }
 
   if (document.readyState === 'loading') {
