@@ -614,6 +614,41 @@ button:focus-visible, a:focus-visible, input:focus-visible, select:focus-visible
 .modal-close:hover{background:var(--line-soft);color:var(--ink);}
 .modal-close svg{width:15px;height:15px;}
 .modal-body{padding:18px 24px 24px;}
+.channel-modal{width:min(560px,100%);max-height:min(90vh,780px);display:flex;flex-direction:column;}
+.channel-modal .modal-body{min-height:0;}
+.channel-intro{margin-bottom:14px;font-size:13px;line-height:1.55;}
+.channel-presets{display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin-bottom:12px;}
+.channel-list{max-height:min(38vh,340px);overflow-y:auto;padding-right:4px;overscroll-behavior:contain;}
+.channel-list-row{
+  display:grid;grid-template-columns:minmax(0,1fr) auto;align-items:center;gap:12px;
+  padding:10px 0;border-bottom:1px solid var(--line-soft);
+}
+.channel-list-row:last-child{border-bottom:none;}
+.channel-list-row.is-inactive{opacity:.58;}
+.channel-list-name{min-width:0;font-size:13px;font-weight:700;overflow-wrap:anywhere;}
+.channel-list-actions{display:flex;align-items:center;justify-content:flex-end;gap:6px;flex-wrap:wrap;}
+.channel-list-actions .btn{padding:7px 10px;font-size:11.5px;}
+.channel-edit-input{
+  min-width:0;width:100%;padding:9px 11px;border:1px solid var(--line);
+  border-radius:9px;background:var(--bg-alt);color:var(--ink);font:inherit;font-size:13px;
+}
+.channel-create-form{
+  display:grid;grid-template-columns:minmax(0,1fr) auto;align-items:end;gap:10px;margin-top:16px;
+}
+.channel-create-form .field{min-width:0;margin:0;}
+.channel-create-form .btn{min-height:40px;}
+@media(max-width:480px){
+  #channelModalOverlay{padding:12px;}
+  .channel-modal{max-height:calc(100vh - 24px);max-height:calc(100dvh - 24px);border-radius:18px;}
+  .channel-modal .modal-head{padding:18px 18px 0;}
+  .channel-modal .modal-body{padding:14px 18px 18px;}
+  .channel-list{max-height:34vh;}
+  .channel-list-row{grid-template-columns:minmax(0,1fr);gap:8px;}
+  .channel-list-actions{justify-content:flex-start;}
+  .channel-list-actions .btn{flex:1 1 auto;}
+  .channel-create-form{grid-template-columns:minmax(0,1fr);}
+  .channel-create-form .btn{width:100%;justify-content:center;}
+}
 
 .field{margin-bottom:16px;}
 .field label{
@@ -2374,17 +2409,17 @@ window.supabaseClient = window.supabase.createClient(SUPABASE_URL, SUPABASE_KEY)
 
 <!-- MODAL: KELOLA CHANNEL PENJUALAN -->
 <div class="modal-overlay" id="channelModalOverlay">
-  <div class="modal" style="max-width:440px;" role="dialog" aria-modal="true">
+  <div class="modal channel-modal" role="dialog" aria-modal="true" aria-labelledby="channelModalTitle">
     <div class="modal-head">
-      <h3>Kelola Channel Penjualan</h3>
+      <h3 id="channelModalTitle">Kelola Channel Penjualan</h3>
       <button class="modal-close" id="closeChannelModal" aria-label="Tutup"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"><path d="M18 6 6 18M6 6l12 12"/></svg></button>
     </div>
     <div class="modal-body">
-      <div class="hint" style="margin-bottom:10px;">Channel penjualan ini terpisah dari Lokasi Stok — dipakai buat menandai transaksi datang dari mana (Shopee, TikTok Shop, dll), bukan tempat stoknya berada.</div>
-      <div id="channelListRows"></div>
-      <div class="field-row" style="margin-top:12px;align-items:flex-end;">
+      <div class="hint channel-intro">Channel penjualan terpisah dari Lokasi Stok. Channel menandai asal transaksi, bukan lokasi stok.</div>
+      <div class="channel-list" id="channelListRows"></div>
+      <div class="channel-create-form">
         <div class="field"><label>Nama Channel Baru</label><input type="text" id="new-channel-name" placeholder="mis. Website Sendiri"></div>
-        <button type="button" class="btn btn-sakura btn-sm" id="btnAddChannel" style="flex:none;">Tambah</button>
+        <button type="button" class="btn btn-sakura btn-sm" id="btnAddChannel">Tambah</button>
       </div>
     </div>
     <div class="modal-body" style="padding-top:0;">
@@ -3217,6 +3252,13 @@ const IDEA_BANK = {"Lifestyle": ["What's In My Bag", "What's On My Desk", "Desk 
     if (error) { console.error(error); window.__charmory.showToast('Gagal mengubah channel: ' + error.message, 'danger'); return false; }
     return true;
   }
+  async function dbDeleteChannel(id) {
+    const sb = window.supabaseClient;
+    const { error } = await sb.from('sales_channels').delete().eq('id', id);
+    if (error) { console.error(error); window.__charmory.showToast('Gagal menghapus channel: ' + error.message, 'danger'); return false; }
+    state.salesChannels = state.salesChannels.filter((channel) => channel.id !== id);
+    return true;
+  }
   async function dbSetChannelActive(id, isActive) {
     const sb = window.supabaseClient;
     const { error } = await sb.from('sales_channels').update({ is_active: isActive }).eq('id', id);
@@ -3362,7 +3404,7 @@ const IDEA_BANK = {"Lifestyle": ["What's In My Bag", "What's On My Desk", "Desk 
     dbInsertLocation, dbRenameLocation, dbSetLocationActive,
     dbInsertProduct, dbUpdateProduct, dbDeleteProduct, dbInsertMovement,
     dbInsertAdjustment, dbStartOpnameSession, dbFinishOpname,
-    dbInsertChannel, dbRenameChannel, dbSetChannelActive,
+    dbInsertChannel, dbRenameChannel, dbDeleteChannel, dbSetChannelActive,
     dbCreateTransaction, dbSetTransactionStatus, dbUpdateTransactionMeta, dbDeleteTransaction, transactionExists,
     dbInsertMaterial, dbUpdateMaterial, dbDeleteMaterial, dbDeductMaterials,
     dbInsertExpense, dbInsertExpensesBulk, dbUpdateExpense, dbDeleteExpense,
@@ -7199,13 +7241,14 @@ const IDEA_BANK = {"Lifestyle": ["What's In My Bag", "What's On My Desk", "Desk 
 
   /* ---- Modal Kelola Channel ---- */
   const DEFAULT_CHANNEL_PRESETS = ['Shopee', 'TikTok Shop', 'Tokopedia', 'Lazada', 'Offline', 'WhatsApp', 'Instagram', 'Reseller'];
+  let editingChannelId = null;
   function renderChannelListRows() {
     const el = document.getElementById('channelListRows');
     if (!el) return;
     const existingNames = new Set(S.state.salesChannels.map((c) => c.name.trim().toLowerCase()));
     const missingPresets = DEFAULT_CHANNEL_PRESETS.filter((p) => !existingNames.has(p.toLowerCase()));
     const presetHtml = missingPresets.length ? `
-      <div style="display:flex;flex-wrap:wrap;align-items:center;gap:8px;margin-bottom:12px;">
+      <div class="channel-presets">
         <span class="hint" style="margin-right:2px;">Tambah cepat:</span>
         ${missingPresets.map((p) => `<button type="button" class="btn btn-ghost btn-sm" data-add-preset-channel="${esc(p)}">+ ${esc(p)}</button>`).join('')}
       </div>` : '';
@@ -7216,29 +7259,91 @@ const IDEA_BANK = {"Lifestyle": ["What's In My Bag", "What's On My Desk", "Desk 
     }
     const rows = S.state.salesChannels.slice().sort((a, b) => a.sortOrder - b.sortOrder);
     el.innerHTML = presetHtml + rows.map((c) => `
-      <div class="plat-row" style="${c.isActive ? '' : 'opacity:.5;'}">
-        <span class="plat-name" style="flex:1;width:auto;">${esc(c.name)}</span>
-        <button class="btn btn-ghost btn-sm" data-toggle-channel="${c.id}">${c.isActive ? 'Nonaktifkan' : 'Aktifkan'}</button>
+      <div class="channel-list-row${c.isActive ? '' : ' is-inactive'}">
+        ${editingChannelId === c.id ? `
+          <input class="channel-edit-input" type="text" data-edit-channel-input="${esc(c.id)}" value="${esc(c.name)}" aria-label="Nama channel">
+          <div class="channel-list-actions">
+            <button type="button" class="btn btn-sakura btn-sm" data-save-channel="${esc(c.id)}">Simpan</button>
+            <button type="button" class="btn btn-ghost btn-sm" data-cancel-channel-edit>Batal</button>
+          </div>` : `
+          <span class="channel-list-name">${esc(c.name)}</span>
+          <div class="channel-list-actions">
+            <button type="button" class="btn btn-ghost btn-sm" data-toggle-channel="${esc(c.id)}">${c.isActive ? 'Nonaktifkan' : 'Aktifkan'}</button>
+            <button type="button" class="btn btn-ghost btn-sm" data-edit-channel="${esc(c.id)}" aria-label="Ubah ${esc(c.name)}">Ubah</button>
+            <button type="button" class="btn btn-danger-ghost btn-sm" data-delete-channel="${esc(c.id)}" aria-label="Hapus ${esc(c.name)}">Hapus</button>
+          </div>`}
       </div>`).join('');
     el.querySelectorAll('[data-toggle-channel]').forEach((b) => b.addEventListener('click', async () => {
       const ch = S.channelById(b.dataset.toggleChannel);
       if (!ch) return;
       const ok = await S.dbSetChannelActive(ch.id, !ch.isActive);
-      if (ok) { ch.isActive = !ch.isActive; renderChannelListRows(); }
+      if (ok) { ch.isActive = !ch.isActive; renderChannelListRows(); refreshChannelSelect(); renderSalesPage(); }
     }));
+    el.querySelectorAll('[data-edit-channel]').forEach((b) => b.addEventListener('click', () => {
+      editingChannelId = b.dataset.editChannel;
+      renderChannelListRows();
+      const input = el.querySelector('[data-edit-channel-input]');
+      if (input) { input.focus(); input.select(); }
+    }));
+    el.querySelectorAll('[data-cancel-channel-edit]').forEach((b) => b.addEventListener('click', () => {
+      editingChannelId = null;
+      renderChannelListRows();
+    }));
+    el.querySelectorAll('[data-save-channel]').forEach((b) => b.addEventListener('click', () => saveChannelName(b.dataset.saveChannel)));
+    el.querySelectorAll('[data-edit-channel-input]').forEach((input) => input.addEventListener('keydown', (event) => {
+      if (event.key === 'Enter') saveChannelName(input.dataset.editChannelInput);
+      if (event.key === 'Escape') { editingChannelId = null; renderChannelListRows(); }
+    }));
+    el.querySelectorAll('[data-delete-channel]').forEach((b) => b.addEventListener('click', () => deleteChannelFromModal(b.dataset.deleteChannel)));
     el.querySelectorAll('[data-add-preset-channel]').forEach((b) => b.addEventListener('click', () => addPresetChannel(b.dataset.addPresetChannel)));
+  }
+  async function saveChannelName(id) {
+    const channel = S.channelById(id);
+    const input = document.getElementById('channelListRows').querySelector('[data-edit-channel-input]');
+    if (!channel || !input) return;
+    const name = input.value.trim();
+    if (!name) { C.showToast('Nama channel wajib diisi.', 'danger'); input.focus(); return; }
+    const duplicate = S.state.salesChannels.some((other) => other.id !== id && other.name.trim().toLowerCase() === name.toLowerCase());
+    if (duplicate) { C.showToast('Nama channel tersebut sudah digunakan.', 'danger'); input.focus(); return; }
+    const ok = await S.dbRenameChannel(id, name);
+    if (!ok) return;
+    channel.name = name;
+    editingChannelId = null;
+    renderChannelListRows();
+    refreshChannelSelect();
+    renderSalesPage();
+    C.showToast('Nama channel diperbarui.', 'success');
+  }
+  async function deleteChannelFromModal(id) {
+    const channel = S.channelById(id);
+    if (!channel) return;
+    const linkedTransactions = S.state.salesTransactions.filter((transaction) => transaction.channelId === id).length;
+    if (linkedTransactions) {
+      C.showToast(`Channel "${channel.name}" masih dipakai ${linkedTransactions} transaksi. Nonaktifkan channel agar riwayat transaksi tetap utuh.`, 'danger');
+      return;
+    }
+    if (!window.confirm(`Hapus channel "${channel.name}"?`)) return;
+    const ok = await S.dbDeleteChannel(id);
+    if (!ok) return;
+    editingChannelId = null;
+    renderChannelListRows();
+    refreshChannelSelect();
+    renderSalesPage();
+    C.showToast('Channel dihapus.', 'success');
   }
   async function addPresetChannel(name) {
     const inserted = await S.dbInsertChannel(name);
     if (inserted) { renderChannelListRows(); C.showToast(`Channel "${name}" ditambahkan.`, 'success'); }
   }
   function openChannelModal() {
+    editingChannelId = null;
     renderChannelListRows();
     document.getElementById('new-channel-name').value = '';
     document.getElementById('channelModalOverlay').classList.add('open');
     document.body.style.overflow = 'hidden';
   }
   function closeChannelModal() {
+    editingChannelId = null;
     document.getElementById('channelModalOverlay').classList.remove('open');
     document.body.style.overflow = '';
     refreshChannelSelect();
