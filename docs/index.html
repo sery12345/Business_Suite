@@ -2594,6 +2594,7 @@ const IDEA_BANK = {"Lifestyle": ["What's In My Bag", "What's On My Desk", "Desk 
     salesTransactions: [],
     salesTransactionItems: [],
   };
+  let loadedUserId = null;
 
   // migrasi data lama (format sebelum ada payment status / stok per channel / resep produksi) supaya tetap kompatibel
   function migrate() {
@@ -2657,8 +2658,15 @@ const IDEA_BANK = {"Lifestyle": ["What's In My Bag", "What's On My Desk", "Desk 
       state.salesChannels = []; state.salesTransactions = []; state.salesTransactionItems = [];
     };
     if (!sb) return;
-    const { data: { session } } = await sb.auth.getSession();
+    const { data: { session }, error: sessionError } = await sb.auth.getSession();
+    if (sessionError) {
+      console.error('Gagal memeriksa sesi Supabase', sessionError);
+      window.__charmory.showToast('Gagal memeriksa sesi database: ' + sessionError.message, 'danger');
+      return;
+    }
     if (!session) { emptyAll(); return; }
+    if (loadedUserId && loadedUserId !== session.user.id) emptyAll();
+    loadedUserId = session.user.id;
     window.__currentUserId = session.user.id;
 
     const [locRes, prdRes, movRes, adjRes, opsRes, opiRes, chnRes, txnRes, txiRes, matRes, expRes, tgtRes, proRes] = await Promise.all([
@@ -2676,9 +2684,17 @@ const IDEA_BANK = {"Lifestyle": ["What's In My Bag", "What's On My Desk", "Desk 
       sb.from('daily_targets').select('*').order('target_date', { ascending: false }),
       sb.from('productions').select('*').order('production_date', { ascending: false }),
     ]);
-    [['stock_locations', locRes], ['products', prdRes], ['stock_movements', movRes], ['sales_channels', chnRes],
-    ['sales_transactions', txnRes], ['materials', matRes], ['expenses', expRes], ['daily_targets', tgtRes], ['productions', proRes]]
-      .forEach(([n, r]) => { if (r.error) console.error('Gagal memuat ' + n, r.error); });
+    const loadErrors = [
+      ['stock_locations', locRes], ['products', prdRes], ['stock_movements', movRes],
+      ['stock_adjustments', adjRes], ['stock_opname_sessions', opsRes], ['stock_opname_items', opiRes],
+      ['sales_channels', chnRes], ['sales_transactions', txnRes], ['sales_transaction_items', txiRes],
+      ['materials', matRes], ['expenses', expRes], ['daily_targets', tgtRes], ['productions', proRes],
+    ].filter(([, result]) => result.error);
+    if (loadErrors.length) {
+      loadErrors.forEach(([table, result]) => console.error('Gagal memuat ' + table, result.error));
+      window.__charmory.showToast('Gagal memuat sebagian data dari database. Periksa koneksi dan kebijakan akses Supabase, lalu coba muat ulang.', 'danger');
+      return;
+    }
 
     state.locations = (locRes.data || []).map(locationRowToObj);
     state.products = (prdRes.data || []).map(productRowToObj);
@@ -3344,6 +3360,7 @@ const IDEA_BANK = {"Lifestyle": ["What's In My Bag", "What's On My Desk", "Desk 
     reportRefDate: '', // reference date used to compute the period window
     expenseCategoryFilter: 'all',
   };
+  let loadedUserId = null;
 
   /* ---------------- STORAGE ---------------- */
   // (loadState versi Supabase ada di bawah, menggantikan versi localStorage lama)
@@ -3392,27 +3409,44 @@ const IDEA_BANK = {"Lifestyle": ["What's In My Bag", "What's On My Desk", "Desk 
   async function loadState() {
     const sb = window.supabaseClient;
     if (!sb) { console.warn('Supabase client belum siap.'); return; }
-    const { data: { session } } = await sb.auth.getSession();
+    const { data: { session }, error: sessionError } = await sb.auth.getSession();
+    if (sessionError) {
+      console.error('Gagal memeriksa sesi Supabase', sessionError);
+      showToast('Gagal memeriksa sesi database: ' + sessionError.message, 'danger');
+      return;
+    }
     if (!session) {
       // belum login — data akan dimuat ulang otomatis begitu login berhasil
       state.items = [];
       state.contentTargets = Object.assign({}, TARGETS);
       state.contentDurationMonths = 3;
       state.attributionWindowDays = 7;
+      loadedUserId = null;
       return;
     }
+    if (loadedUserId && loadedUserId !== session.user.id) {
+      state.items = [];
+      state.contentTargets = Object.assign({}, TARGETS);
+      state.contentDurationMonths = 3;
+      state.attributionWindowDays = 7;
+    }
+    loadedUserId = session.user.id;
 
     const { data: rows, error } = await sb.from('content_items').select('*').order('date', { ascending: true });
     if (error) {
       console.error('Gagal memuat content_items dari Supabase', error);
       showToast('Gagal memuat data konten dari server.', 'danger');
-      state.items = [];
+      return;
     } else {
       state.items = (rows || []).map(rowToItem);
     }
 
     const { data: settingsRow, error: settingsErr } = await sb.from('user_settings').select('*').eq('user_id', session.user.id).maybeSingle();
-    if (settingsErr) console.error('Gagal memuat user_settings', settingsErr);
+    if (settingsErr) {
+      console.error('Gagal memuat user_settings', settingsErr);
+      showToast('Gagal memuat pengaturan dari server: ' + settingsErr.message, 'danger');
+      return;
+    }
     state.contentTargets = (settingsRow && settingsRow.content_targets) ? settingsRow.content_targets : Object.assign({}, TARGETS);
     state.contentDurationMonths = (settingsRow && settingsRow.content_duration_months) || 3;
     state.attributionWindowDays = (settingsRow && settingsRow.attribution_window_days) || 7;
@@ -5435,31 +5469,28 @@ const IDEA_BANK = {"Lifestyle": ["What's In My Bag", "What's On My Desk", "Desk 
 
     const btnSave = document.getElementById('btnSaveProduction');
     btnSave.disabled = true;
-    const movement = await S.dbInsertMovement({
-      productId, locationId, quantityChange: qty, movementType: 'production',
-      note: `Produksi ${qty} pcs "${product.name}"`,
-    });
-    btnSave.disabled = false;
-    if (!movement) return;
+    try {
+      const movement = await S.dbInsertMovement({
+        productId, locationId, quantityChange: qty, movementType: 'production',
+        note: `Produksi ${qty} pcs "${product.name}"`,
+      });
+      if (!movement) return;
 
-    usage.forEach((u) => {
-      const mat = S.state.materials.find((m) => m.id === u.materialId);
-      if (mat) { mat.stockPurchased = (mat.stockPurchased || 0) - u.needed; mat.updatedAt = S.todayStr(); }
-    });
-
-    S.state.productions = S.state.productions || [];
-    S.state.productions.push({
-      id: S.uid('PRO'),
-      date,
-      productId,
-      productName: product.name,
-      qty,
-      locationId,
-      locationName: location.name,
-      materialsUsed: usage.map((u) => ({ materialId: u.materialId, name: u.name, unit: u.unit, qty: u.needed })),
-    });
-
-    S.persist();
+      const materialsSaved = await S.dbDeductMaterials(usage.map((u) => ({ materialId: u.materialId, needed: u.needed })));
+      if (!materialsSaved) return;
+      const production = await S.dbInsertProduction({
+        date,
+        productId,
+        productName: product.name,
+        qty,
+        locationId,
+        locationName: location.name,
+        materialsUsed: usage.map((u) => ({ materialId: u.materialId, name: u.name, unit: u.unit, qty: u.needed })),
+      });
+      if (!production) return;
+    } finally {
+      btnSave.disabled = false;
+    }
     closeProductionModal();
     renderStockPage();
     window.__charmory.showToast(`Produksi dicatat: ${qty} pcs "${product.name}" masuk stok di ${location.name}, bahan otomatis terpotong.`, 'success');
@@ -5899,7 +5930,7 @@ const IDEA_BANK = {"Lifestyle": ["What's In My Bag", "What's On My Desk", "Desk 
   function handleMaterialImportFile(file) {
     if (!ensureXLSX()) return;
     const reader = new FileReader();
-    reader.onload = (e) => {
+    reader.onload = async (e) => {
       try {
         const data = new Uint8Array(e.target.result);
         const wb = XLSX.read(data, { type: 'array' });
@@ -5908,9 +5939,9 @@ const IDEA_BANK = {"Lifestyle": ["What's In My Bag", "What's On My Desk", "Desk 
         if (!rows.length) { window.__charmory.showToast('File Excel kosong atau formatnya nggak terbaca.', 'danger'); return; }
 
         let added = 0, updated = 0;
-        rows.forEach((row) => {
+        for (const row of rows) {
           const name = String(pickField(row, ['nama bahan', 'nama', 'name']) || '').trim();
-          if (!name) return;
+          if (!name) continue;
           const unit = String(pickField(row, ['satuan', 'unit']) || 'pcs').trim() || 'pcs';
           const hasNewCols = pickField(row, ['stok sudah dibeli', 'stockpurchased']) !== undefined || pickField(row, ['stok belum dibeli', 'stockpending']) !== undefined;
           let stockPurchased, stockPending;
@@ -5931,20 +5962,23 @@ const IDEA_BANK = {"Lifestyle": ["What's In My Bag", "What's On My Desk", "Desk 
 
           const existing = S.state.materials.find((m) => m.name.trim().toLowerCase() === name.toLowerCase());
           if (existing) {
-            Object.assign(existing, { unit, stockPurchased, stockPending, unitCost, minStock, purchaseLink, updatedAt: S.todayStr() });
+            const ok = await S.dbUpdateMaterial(existing.id, {
+              name: existing.name, unit, stockPurchased, stockPending, unitCost, minStock, purchaseLink,
+            });
+            if (!ok) throw new Error(`Gagal memperbarui bahan "${name}".`);
             updated++;
           } else {
-            S.state.materials.push({ id: S.uid('MAT'), name, unit, stockPurchased, stockPending, unitCost, minStock, purchaseLink, updatedAt: S.todayStr() });
+            const inserted = await S.dbInsertMaterial({ name, unit, stockPurchased, stockPending, unitCost, minStock, purchaseLink });
+            if (!inserted) throw new Error(`Gagal menambahkan bahan "${name}".`);
             added++;
           }
-        });
+        }
 
-        S.persist();
         renderStockPage();
         window.__charmory.showToast(`Import selesai: ${added} bahan baru, ${updated} bahan diperbarui.`, 'success');
       } catch (err) {
         console.error(err);
-        window.__charmory.showToast('Gagal membaca file Excel. Pastikan formatnya sesuai template.', 'danger');
+        window.__charmory.showToast('Import bahan tidak selesai: ' + (err.message || 'Pastikan format file sesuai template.'), 'danger');
       }
     };
     reader.readAsArrayBuffer(file);
@@ -6173,7 +6207,7 @@ const IDEA_BANK = {"Lifestyle": ["What's In My Bag", "What's On My Desk", "Desk 
     document.body.style.overflow = '';
     editingTargetId = null;
   }
-  function saveTarget() {
+  async function saveTarget() {
     const date = document.getElementById('tgt-date').value;
     if (!date) { window.__charmory.showToast('Tanggal wajib diisi.', 'danger'); return; }
     const data = {
@@ -6181,18 +6215,18 @@ const IDEA_BANK = {"Lifestyle": ["What's In My Bag", "What's On My Desk", "Desk 
       targetQty: numOrZero(document.getElementById('tgt-qty').value),
       targetRevenue: numOrZero(document.getElementById('tgt-revenue').value),
     };
+    let saved;
     if (editingTargetId) {
-      const idx = S.state.dailyTargets.findIndex(t => t.id === editingTargetId);
-      if (idx > -1) S.state.dailyTargets[idx] = Object.assign({}, S.state.dailyTargets[idx], data);
+      saved = await S.dbUpdateTarget(editingTargetId, data);
+      if (!saved) return;
       window.__charmory.showToast('Target harian diperbarui.', 'success');
     } else {
       const dup = S.state.dailyTargets.find(t => t.date === date);
       if (dup) { window.__charmory.showToast('Target untuk tanggal ini sudah ada. Ubah yang sudah ada saja.', 'danger'); return; }
-      data.id = S.uid('TGT');
-      S.state.dailyTargets.push(data);
+      saved = await S.dbInsertTarget(data);
+      if (!saved) return;
       window.__charmory.showToast('Target harian ditambahkan.', 'success');
     }
-    S.persist();
     closeTargetModal();
     renderStockPage();
   }
@@ -6212,15 +6246,19 @@ const IDEA_BANK = {"Lifestyle": ["What's In My Bag", "What's On My Desk", "Desk 
   async function executeStockDelete() {
     if (!pendingDelete) return;
     const { type, id } = pendingDelete;
-    if (type === 'material') { S.state.materials = S.state.materials.filter(m => m.id !== id); S.persist(); closeMaterialModal(); }
+    let ok = false;
+    if (type === 'material') ok = await S.dbDeleteMaterial(id);
     if (type === 'product') {
-      const ok = await S.dbDeleteProduct(id);
+      ok = await S.dbDeleteProduct(id);
       if (ok) S.state.products = S.state.products.filter(p => p.id !== id);
-      closeProductModal();
     }
-    if (type === 'target') { S.state.dailyTargets = S.state.dailyTargets.filter(t => t.id !== id); S.persist(); closeTargetModal(); }
-    if (type === 'production') { S.state.productions = S.state.productions.filter(pr => pr.id !== id); S.persist(); }
+    if (type === 'target') ok = await S.dbDeleteTarget(id);
+    if (type === 'production') ok = await S.dbDeleteProduction(id);
     closeStockConfirm();
+    if (!ok) return;
+    if (type === 'material') closeMaterialModal();
+    if (type === 'product') closeProductModal();
+    if (type === 'target') closeTargetModal();
     renderStockPage();
     window.__charmory.showToast('Data dihapus.', 'success');
     if (window.__salesModule) window.__salesModule.refreshProductOptions();
@@ -7594,7 +7632,7 @@ const IDEA_BANK = {"Lifestyle": ["What's In My Bag", "What's On My Desk", "Desk 
   function handleExpenseImportFile(file) {
     if (!ensureXLSX()) return;
     const reader = new FileReader();
-    reader.onload = (e) => {
+    reader.onload = async (e) => {
       try {
         const wb = XLSX.read(new Uint8Array(e.target.result), { type: 'array' });
         const rows = XLSX.utils.sheet_to_json(wb.Sheets[wb.SheetNames[0]], { defval: '' });
@@ -7654,8 +7692,12 @@ const IDEA_BANK = {"Lifestyle": ["What's In My Bag", "What's On My Desk", "Desk 
         msg += '\n\nLanjut import?';
         if (!window.confirm(msg)) return;
 
-        toAdd.forEach((x) => S.state.expenses.push(Object.assign({ id: S.uid('EXP') }, x)));
-        S.persist();
+        const imported = await S.dbInsertExpensesBulk(toAdd);
+        if (!imported) {
+          C.showToast('Import pengeluaran tidak selesai seluruhnya. Periksa data yang berhasil tersimpan lalu coba lagi.', 'danger');
+          renderSalesPage();
+          return;
+        }
         renderSalesPage();
         window.__dashboardModule && window.__dashboardModule.renderHome();
         C.showToast(`Import selesai: ${toAdd.length} pengeluaran berhasil dicatat.`, 'success');
@@ -7724,7 +7766,7 @@ const IDEA_BANK = {"Lifestyle": ["What's In My Bag", "What's On My Desk", "Desk 
     document.getElementById('salesPanel-pengeluaran').scrollIntoView({ behavior: 'smooth', block: 'start' });
   }
 
-  function saveExpense() {
+  async function saveExpense() {
     const date = document.getElementById('exp-date').value;
     const amount = numOrZero(document.getElementById('exp-amount').value);
     if (!date) { C.showToast('Tanggal wajib diisi.', 'danger'); return; }
@@ -7735,16 +7777,16 @@ const IDEA_BANK = {"Lifestyle": ["What's In My Bag", "What's On My Desk", "Desk 
       amount,
       note: document.getElementById('exp-note').value.trim(),
     };
+    let saved;
     if (editingExpenseId) {
-      const idx = S.state.expenses.findIndex(x => x.id === editingExpenseId);
-      S.state.expenses[idx] = Object.assign({}, S.state.expenses[idx], data);
+      saved = await S.dbUpdateExpense(editingExpenseId, data);
+      if (!saved) return;
       C.showToast('Pengeluaran diperbarui.', 'success');
     } else {
-      data.id = S.uid('EXP');
-      S.state.expenses.push(data);
+      saved = await S.dbInsertExpense(data);
+      if (!saved) return;
       C.showToast('Pengeluaran dicatat.', 'success');
     }
-    S.persist();
     resetExpenseForm();
     renderSalesPage();
     window.__dashboardModule && window.__dashboardModule.renderHome();
@@ -8073,9 +8115,9 @@ const IDEA_BANK = {"Lifestyle": ["What's In My Bag", "What's On My Desk", "Desk 
       if (expandedTxnId === id) expandedTxnId = null;
     }
     if (type === 'expense') {
-      S.state.expenses = S.state.expenses.filter(x => x.id !== id);
+      const ok = await S.dbDeleteExpense(id);
+      if (!ok) { closeSalesConfirm(); return; }
       if (editingExpenseId === id) resetExpenseForm();
-      S.persist();
     }
     closeSalesConfirm();
     renderSalesPage();
@@ -8335,6 +8377,183 @@ function handleUserSession(session) {
     });
   }
 
+  function initTableTools() {
+    const tableTypes = {
+      materialsGrid: 'material',
+      productsGrid: 'product',
+      productionsGrid: 'production',
+      targetsGrid: 'target',
+      expenseLogGrid: 'expense',
+      salesLogGrid: 'transaction',
+    };
+    const deleteAttributes = {
+      material: ['data-del-mat', 'delMat'],
+      product: ['data-del-prd', 'delPrd'],
+      production: ['data-del-production', 'delProduction'],
+      target: ['data-del-tgt', 'delTgt'],
+      expense: ['data-del-exp', 'delExp'],
+    };
+
+    function rowId(row, type) {
+      if (type === 'transaction') return row.dataset.toggleTxn || '';
+      const attr = deleteAttributes[type];
+      if (!attr) return '';
+      const button = row.querySelector('[' + attr[0] + ']');
+      return button ? button.dataset[attr[1]] : '';
+    }
+
+    function updateSelection(table, countEl, actionButton) {
+      const selected = Array.from(table.querySelectorAll('[data-row-select]:checked'));
+      countEl.textContent = selected.length ? `${selected.length} dipilih` : 'Belum ada pilihan';
+      actionButton.disabled = selected.length === 0;
+      const allVisible = Array.from(table.querySelectorAll('tbody tr'))
+        .filter((row) => !row.hidden && row.querySelector('[data-row-select]'));
+      const selectedVisible = allVisible.filter((row) => row.querySelector('[data-row-select]').checked);
+      const selectAll = table.querySelector('[data-select-all]');
+      const visibleToggle = toolbar.querySelector('[data-select-visible]');
+      if (selectAll) {
+        selectAll.checked = allVisible.length > 0 && selectedVisible.length === allVisible.length;
+        selectAll.indeterminate = selectedVisible.length > 0 && selectedVisible.length < allVisible.length;
+      }
+      visibleToggle.checked = allVisible.length > 0 && selectedVisible.length === allVisible.length;
+    }
+
+    function enhanceTable(table) {
+      if (table.dataset.tableTools === 'ready' || table.closest('.txn-detail-row') || !table.closest('.screen')) return;
+      table.dataset.tableTools = 'ready';
+      const wrap = table.closest('.table-wrap') || table.parentElement;
+      if (!wrap) return;
+      const host = table.closest('#materialsGrid, #productsGrid, #productionsGrid, #targetsGrid, #expenseLogGrid, #salesLogGrid');
+      const type = host ? tableTypes[host.id] : '';
+      const toolbar = document.createElement('div');
+      toolbar.style.cssText = 'display:flex;align-items:center;gap:10px;flex-wrap:wrap;margin:0 0 10px;';
+      toolbar.innerHTML = `
+        <input type="search" aria-label="Cari dalam tabel" placeholder="Cari data..."
+          style="min-width:220px;max-width:100%;padding:9px 12px;border:1px solid var(--line);border-radius:10px;background:var(--surface);color:var(--ink);font:inherit;">
+        <label style="display:flex;align-items:center;gap:6px;font-size:12px;color:var(--ink-soft);">
+          <input type="checkbox" data-select-visible> Pilih semua yang tampil
+        </label>
+        <span data-selection-count style="font-size:12px;color:var(--ink-faint);">Belum ada pilihan</span>
+        <button type="button" class="btn btn-ghost btn-sm" data-bulk-delete style="color:#B84A3E;${type ? '' : 'display:none;'}">Hapus terpilih</button>`;
+      wrap.insertBefore(toolbar, table);
+      const search = toolbar.querySelector('input[type="search"]');
+      const selectVisible = toolbar.querySelector('[data-select-visible]');
+      const countEl = toolbar.querySelector('[data-selection-count]');
+      const deleteButton = toolbar.querySelector('[data-bulk-delete]');
+
+      if (table.tHead && table.tHead.rows.length) {
+        const headerCell = table.tHead.rows[0].insertCell(0);
+        headerCell.style.width = '34px';
+        headerCell.innerHTML = '<input type="checkbox" data-select-all aria-label="Pilih semua baris yang tampil">';
+      }
+      Array.from(table.tBodies).forEach((tbody) => {
+        Array.from(tbody.rows).forEach((row) => {
+          const cell = row.insertCell(0);
+          cell.style.width = '34px';
+          cell.style.textAlign = 'center';
+          if (row.classList.contains('txn-detail-row') || row.querySelector('td[colspan]')) {
+            const spanningCell = row.querySelector('td[colspan]');
+            if (spanningCell) spanningCell.colSpan += 1;
+            return;
+          }
+          cell.innerHTML = '<input type="checkbox" data-row-select aria-label="Pilih baris">';
+          const checkbox = cell.firstElementChild;
+          checkbox.addEventListener('click', (event) => event.stopPropagation());
+          checkbox.addEventListener('change', () => updateSelection(table, countEl, deleteButton));
+        });
+      });
+
+      function applySearch() {
+        const query = search.value.trim().toLocaleLowerCase('id-ID');
+        let previousVisible = true;
+        Array.from(table.tBodies).forEach((tbody) => {
+          Array.from(tbody.rows).forEach((row) => {
+            if (row.classList.contains('txn-detail-row')) {
+              row.hidden = !previousVisible;
+              return;
+            }
+            const matches = !query || row.textContent.toLocaleLowerCase('id-ID').includes(query);
+            row.hidden = !matches;
+            previousVisible = matches;
+          });
+        });
+        updateSelection(table, countEl, deleteButton);
+      }
+      search.addEventListener('input', applySearch);
+      const selectAll = table.querySelector('[data-select-all]');
+      if (selectAll) {
+        selectAll.addEventListener('change', () => {
+          Array.from(table.tBodies).forEach((tbody) => {
+            Array.from(tbody.rows).forEach((row) => {
+              const checkbox = row.querySelector('[data-row-select]');
+              if (checkbox && !row.hidden) checkbox.checked = selectAll.checked;
+            });
+          });
+          updateSelection(table, countEl, deleteButton);
+        });
+      }
+      selectVisible.addEventListener('change', () => {
+        Array.from(table.tBodies).forEach((tbody) => {
+          Array.from(tbody.rows).forEach((row) => {
+            const checkbox = row.querySelector('[data-row-select]');
+            if (checkbox && !row.hidden) checkbox.checked = selectVisible.checked;
+          });
+        });
+        updateSelection(table, countEl, deleteButton);
+      });
+
+      deleteButton.addEventListener('click', async () => {
+        const selectedIds = Array.from(table.querySelectorAll('[data-row-select]:checked'))
+          .map((checkbox) => rowId(checkbox.closest('tr'), type))
+          .filter(Boolean);
+        if (!selectedIds.length) {
+          window.__charmory.showToast('Pilih baris data yang dapat dihapus terlebih dahulu.', 'danger');
+          return;
+        }
+        const note = type === 'production' ? ' Stok produk dan bahan tidak otomatis dikembalikan.' : '';
+        if (!window.confirm(`Hapus ${selectedIds.length} data terpilih secara permanen? Tindakan ini tidak bisa dibatalkan.${note}`)) return;
+        deleteButton.disabled = true;
+        let deleted = 0;
+        let failed = 0;
+        const S = window.__stockSales;
+        for (const id of selectedIds) {
+          try {
+            let ok = false;
+            if (type === 'material') ok = await S.dbDeleteMaterial(id);
+            if (type === 'product') {
+              ok = await S.dbDeleteProduct(id);
+              if (ok) S.state.products = S.state.products.filter((item) => item.id !== id);
+            }
+            if (type === 'production') ok = await S.dbDeleteProduction(id);
+            if (type === 'target') ok = await S.dbDeleteTarget(id);
+            if (type === 'expense') ok = await S.dbDeleteExpense(id);
+            if (type === 'transaction') ok = await S.dbDeleteTransaction(id);
+            if (ok) deleted++;
+            else failed++;
+          } catch (error) {
+            console.error('Gagal menghapus data terpilih', type, id, error);
+            failed++;
+          }
+        }
+        if (type === 'transaction' || type === 'expense') window.__salesModule.renderSalesPage();
+        if (['material', 'product', 'production', 'target'].includes(type)) window.__stockModule.renderStockPage();
+        if (window.__salesModule) window.__salesModule.refreshProductOptions();
+        window.__dashboardModule.renderHome();
+        window.__charmory.showToast(
+          failed ? `${deleted} data dihapus, ${failed} gagal. Periksa pesan error untuk detail.` : `${deleted} data berhasil dihapus.`,
+          failed ? 'danger' : 'success'
+        );
+      });
+      updateSelection(table, countEl, deleteButton);
+    }
+
+    function enhanceAllTables() {
+      document.querySelectorAll('.screen table').forEach(enhanceTable);
+    }
+    enhanceAllTables();
+    new MutationObserver(enhanceAllTables).observe(document.body, { childList: true, subtree: true });
+  }
+
   function init() {
     S.load();
     window.__stockModule.initStockEvents();
@@ -8346,6 +8565,7 @@ function handleUserSession(session) {
     initModuleCards();
     initSidebarToggle();
     initGlobalEscape();
+    initTableTools();
   }
 
   if (document.readyState === 'loading') {
