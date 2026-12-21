@@ -90,7 +90,7 @@ button:focus-visible, a:focus-visible, input:focus-visible, select:focus-visible
 /* ============ LAYOUT SHELL ============ */
 .app-shell{
   display:grid;
-  grid-template-columns:248px 1fr;
+  grid-template-columns:minmax(0,248px) minmax(0,1fr);
   min-height:100vh;
 }
 .app-shell > *{ min-width:0; }
@@ -687,7 +687,11 @@ button:focus-visible, a:focus-visible, input:focus-visible, select:focus-visible
 .idea-tag:hover{border-color:var(--sakura-deep);color:var(--sakura-deep);background:var(--sakura-pale);}
 
 /* Table (analytics log) */
-.table-wrap{overflow-x:auto;border:1px solid var(--line);border-radius:16px;background:var(--paper);}
+.table-wrap{
+  width:100%;min-width:0;max-width:100%;
+  overflow-x:auto;overscroll-behavior-inline:contain;
+  border:1px solid var(--line);border-radius:16px;background:var(--paper);
+}
 table{width:100%;border-collapse:collapse;font-size:13px;min-width:640px;}
 thead th{
   text-align:left;padding:12px 14px;font-size:11px;font-weight:800;text-transform:uppercase;
@@ -699,6 +703,49 @@ tbody tr:last-child td{border-bottom:none;}
 tbody tr:hover{background:var(--bg-alt);}
 td.title-cell{color:var(--ink);font-weight:600;white-space:normal;min-width:160px;}
 .num-cell{font-variant-numeric:tabular-nums;text-align:right;}
+.table-tools-toolbar{
+  display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap;
+  margin-bottom:10px;padding:12px 14px;
+  border:1px solid var(--line);border-radius:12px;background:var(--paper);box-shadow:var(--shadow-sm);
+}
+.table-tools-search{
+  box-sizing:border-box;flex:1 1 220px;width:100%;max-width:320px;min-width:180px;
+  padding:9px 12px;border:1px solid var(--line);border-radius:10px;
+  background:var(--bg-alt);color:var(--ink);font:inherit;font-size:13px;
+}
+.table-tools-search:focus{border-color:var(--sakura-deep);background:var(--paper);outline:none;}
+.table-tools-options{display:flex;align-items:center;justify-content:flex-end;gap:12px;flex-wrap:wrap;}
+.table-tools-control{
+  display:inline-flex;align-items:center;gap:7px;
+  color:var(--ink-soft);font-size:12px;white-space:nowrap;
+}
+.table-tools-control input[type=checkbox]{width:15px;height:15px;margin:0;accent-color:var(--sakura-deep);}
+.table-tools-page-size{
+  min-width:68px;padding:7px 9px;border:1px solid var(--line);border-radius:8px;
+  background:var(--bg-alt);color:var(--ink);font:inherit;font-size:12px;
+}
+.table-tools-count{color:var(--ink-faint);font-size:12px;white-space:nowrap;}
+.table-tools-delete{flex:none;color:#B84A3E;}
+.table-pagination{
+  display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap;
+  margin-top:10px;padding:10px 14px;border:1px solid var(--line);
+  border-radius:12px;background:var(--paper);
+}
+.table-pagination-summary{color:var(--ink-faint);font-size:12px;}
+.table-pagination-controls{display:flex;align-items:center;gap:8px;}
+.table-pagination-info{color:var(--ink-soft);font-size:12px;white-space:nowrap;}
+@media(max-width:760px){
+  .table-tools-toolbar{align-items:stretch;}
+  .table-tools-search{max-width:none;flex-basis:100%;}
+  .table-tools-options{justify-content:flex-start;}
+}
+@media(max-width:480px){
+  .table-tools-toolbar,.table-pagination{padding:10px;}
+  .table-tools-options{display:grid;grid-template-columns:1fr 1fr;width:100%;gap:10px;}
+  .table-tools-count{white-space:normal;}
+  .table-tools-delete{width:100%;}
+  .table-pagination-controls{width:100%;justify-content:space-between;}
+}
 
 /* Responsive helpers */
 .hide-mobile{display:initial;}
@@ -1044,6 +1091,54 @@ td.actions-cell .btn-icon svg{width:13px;height:13px;}
 
 .screen{display:none;}
 .screen.active{display:block;}
+.screen,.app-shell,.main{min-width:0;}
+.main{
+  width:100%;max-width:1600px;min-width:0;margin-inline:auto;
+}
+@media(max-width:900px){
+  .app-shell{display:block;min-height:calc(100vh - 64px);}
+  .mobile-topbar{display:flex;padding:10px 16px;}
+  .sidebar{
+    position:fixed;inset:0 auto 0 0;z-index:1000;
+    width:min(280px,86vw);max-width:none;height:100vh;height:100dvh;min-height:0;
+    padding:20px 16px;gap:16px;align-items:stretch;
+    overflow-x:hidden;overflow-y:auto;
+    border-right:1px solid var(--line);border-bottom:none;
+    box-shadow:var(--shadow-lg);
+    transform:translateX(-105%);transition:transform .2s ease;
+  }
+  .sidebar.open{transform:translateX(0);}
+  .sidebar-close-btn{display:flex;}
+  .brand{flex-direction:row;gap:10px;}
+  .brand-mark{width:38px;height:38px;}
+  .brand-mark svg{width:20px;height:20px;}
+  .brand-text{display:block;}
+  .nav{width:100%;gap:3px;}
+  .nav-item{
+    flex-direction:row;align-items:center;gap:10px;
+    padding:10px 12px;font-size:13px;text-align:left;white-space:nowrap;
+  }
+  .nav-item svg{width:17px;height:17px;}
+  .module-switch{
+    flex-direction:column;padding:0 0 14px;margin:0 0 14px;
+    border-right:none;border-bottom:1px solid var(--line-soft);
+  }
+  .module-nav.active{flex-direction:column;}
+  .back-hub-btn{
+    flex-direction:row;width:100%;gap:8px;padding:9px 12px;
+    font-size:12px;margin-bottom:10px;text-align:left;white-space:nowrap;
+  }
+  .main{max-width:none;padding:22px clamp(14px,4vw,32px) 60px;}
+}
+@media(max-width:560px){
+  .main{padding:18px 12px 48px;}
+  .page-head{align-items:flex-start;gap:12px;margin-bottom:20px;}
+  .page-head h1{font-size:clamp(23px,7vw,30px);}
+  .page-head > div:last-child{width:100%;}
+  .page-head > div:last-child .btn{flex:1 1 auto;justify-content:center;}
+  .stat-grid{gap:10px;margin-bottom:20px;}
+  .stat-card{padding:14px;}
+}
 
 </style>
 
@@ -8427,45 +8522,47 @@ function handleUserSession(session) {
     function enhanceTable(table) {
       if (table.dataset.tableTools === 'ready' || table.closest('.txn-detail-row') || !table.closest('.screen')) return;
       table.dataset.tableTools = 'ready';
-      const wrap = table.closest('.table-wrap') || table.parentElement;
-      if (!wrap) {
+      const tableWrap = table.closest('.table-wrap') || table;
+      const parent = tableWrap.parentElement;
+      if (!parent) {
         delete table.dataset.tableTools;
         return;
       }
       const host = table.closest('#materialsGrid, #productsGrid, #productionsGrid, #targetsGrid, #expenseLogGrid, #salesLogGrid');
       const type = host ? tableTypes[host.id] : '';
       const toolbar = document.createElement('div');
-      toolbar.style.cssText = 'display:flex;align-items:center;gap:10px;flex-wrap:wrap;margin:0 0 10px;padding:10px 12px;border:1px solid var(--line);border-radius:12px;background:var(--paper);';
+      toolbar.className = 'table-tools-toolbar';
       toolbar.innerHTML = `
-        <input type="search" aria-label="Cari dalam tabel" placeholder="Cari data..."
-          style="min-width:220px;max-width:100%;padding:9px 12px;border:1px solid var(--line);border-radius:10px;background:var(--surface);color:var(--ink);font:inherit;">
-        <label style="display:flex;align-items:center;gap:6px;font-size:12px;color:var(--ink-soft);">
+        <input class="table-tools-search" type="search" aria-label="Cari dalam tabel" placeholder="Cari data...">
+        <div class="table-tools-options">
+        <label class="table-tools-control">
           Baris per halaman
-          <select data-page-size aria-label="Jumlah baris per halaman" style="padding:8px;border:1px solid var(--line);border-radius:8px;background:var(--surface);color:var(--ink);">
+          <select class="table-tools-page-size" data-page-size aria-label="Jumlah baris per halaman">
             <option value="10">10</option><option value="20" selected>20</option><option value="50">50</option><option value="100">100</option>
           </select>
         </label>
-        <label style="display:flex;align-items:center;gap:6px;font-size:12px;color:var(--ink-soft);">
+        <label class="table-tools-control">
           <input type="checkbox" data-select-visible> Pilih semua di halaman
         </label>
-        <span data-selection-count style="font-size:12px;color:var(--ink-faint);">Belum ada pilihan</span>
-        <button type="button" class="btn btn-ghost btn-sm" data-bulk-delete style="color:#B84A3E;${type ? '' : 'display:none;'}">Hapus terpilih</button>`;
-      wrap.insertBefore(toolbar, table);
+        <span class="table-tools-count" data-selection-count>Belum ada pilihan</span>
+        <button type="button" class="btn btn-ghost btn-sm table-tools-delete" data-bulk-delete style="${type ? '' : 'display:none;'}">Hapus terpilih</button>
+        </div>`;
+      parent.insertBefore(toolbar, tableWrap);
       const search = toolbar.querySelector('input[type="search"]');
       const pageSizeSelect = toolbar.querySelector('[data-page-size]');
       const selectVisible = toolbar.querySelector('[data-select-visible]');
       const countEl = toolbar.querySelector('[data-selection-count]');
       const deleteButton = toolbar.querySelector('[data-bulk-delete]');
       const pager = document.createElement('div');
-      pager.style.cssText = 'display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap;margin-top:10px;';
+      pager.className = 'table-pagination';
       pager.innerHTML = `
-        <span data-page-summary style="font-size:12px;color:var(--ink-faint);"></span>
-        <div style="display:flex;align-items:center;gap:8px;">
+        <span class="table-pagination-summary" data-page-summary></span>
+        <div class="table-pagination-controls">
           <button type="button" class="btn btn-ghost btn-sm" data-page-prev>‹ Sebelumnya</button>
-          <span data-page-info style="font-size:12px;color:var(--ink-soft);white-space:nowrap;"></span>
+          <span class="table-pagination-info" data-page-info></span>
           <button type="button" class="btn btn-ghost btn-sm" data-page-next>Berikutnya ›</button>
         </div>`;
-      wrap.insertBefore(pager, table.nextSibling);
+      parent.insertBefore(pager, tableWrap.nextSibling);
       const pageSummary = pager.querySelector('[data-page-summary]');
       const pageInfo = pager.querySelector('[data-page-info]');
       const previousButton = pager.querySelector('[data-page-prev]');
@@ -8494,7 +8591,7 @@ function handleUserSession(session) {
           cell.innerHTML = '<input type="checkbox" data-row-select aria-label="Pilih baris">';
           const checkbox = cell.firstElementChild;
           checkbox.addEventListener('click', (event) => event.stopPropagation());
-          checkbox.addEventListener('change', () => updateSelection(table, countEl, deleteButton));
+          checkbox.addEventListener('change', applySearch);
         });
       });
 
